@@ -17,7 +17,11 @@ document.addEventListener('DOMContentLoaded', function() {
             semesterBtns.forEach(b => b.classList.remove('selected'));
             this.classList.add('selected');
             selectedSemester = this.dataset.semester;
-            startBtn.disabled = false;
+            // Only enable/show Start when not currently running (Stop not visible)
+            if (stopBtn.style.display !== 'block') {
+                startBtn.style.display = 'block';
+                startBtn.disabled = false;
+            }
         });
     });
 
@@ -40,9 +44,10 @@ document.addEventListener('DOMContentLoaded', function() {
                 return;
             }
 
-            // Show stop button and disable start button while running
+            // Replace Start with Stop while running
+            startBtn.style.display = 'none';
             stopBtn.style.display = 'block';
-            startBtn.disabled = true;
+            stopBtn.disabled = false;
 
             // Start the extraction process via background orchestration
             await startExtraction(tab.id, selectedSemester);
@@ -107,7 +112,8 @@ document.addEventListener('DOMContentLoaded', function() {
                     downloadBtn.style.display = 'block';
                     stopBtn.style.display = 'none';
                     stopBtn.disabled = false;
-                    startBtn.disabled = false;
+                    startBtn.style.display = 'block';
+                    startBtn.disabled = !selectedSemester;
                     chrome.runtime.onMessage.removeListener(messageListener);
                 }
 
@@ -115,7 +121,8 @@ document.addEventListener('DOMContentLoaded', function() {
                     addLog(`Error: ${message.error}`, 'error');
                     stopBtn.style.display = 'none';
                     stopBtn.disabled = false;
-                    startBtn.disabled = false;
+                    startBtn.style.display = 'block';
+                    startBtn.disabled = !selectedSemester;
                     chrome.runtime.onMessage.removeListener(messageListener);
                 }
 
@@ -124,7 +131,8 @@ document.addEventListener('DOMContentLoaded', function() {
                     progressText.textContent = 'Ekstraksi dihentikan';
                     stopBtn.style.display = 'none';
                     stopBtn.disabled = false;
-                    startBtn.disabled = false;
+                    startBtn.style.display = 'block';
+                    startBtn.disabled = !selectedSemester;
                     chrome.runtime.onMessage.removeListener(messageListener);
                 }
             };
