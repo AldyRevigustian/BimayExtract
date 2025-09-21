@@ -6,6 +6,22 @@ chrome.runtime.onInstalled.addListener(() => {
 
 // Global stop flag used to request early cancellation of extraction
 globalThis.__bimay_stopRequested = false;
+// Running state for popup to query
+globalThis.__bimay_isRunning = false;
+globalThis.__bimay_currentSemester = null;
+
+// Safe broadcast helper (wrap sendMessage to avoid uncaught errors when no receiver)
+function safeBroadcast(msg) {
+    try {
+        const result = chrome.runtime.sendMessage(msg);
+        // If a promise is returned (MV3), swallow any rejection to avoid uncaught promise errors
+        if (result && typeof result.then === 'function') {
+            result.catch(() => {});
+        }
+    } catch (e) {
+        // ignore synchronous errors (older runtimes)
+    }
+}
 
 // Handle messages between popup and content script
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
@@ -13,22 +29,25 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (message.action === 'updateProgress' || 
         message.action === 'extractionComplete' || 
         message.action === 'extractionError') {
-        
         // Broadcast to all extension contexts (popup)
-        chrome.runtime.sendMessage(message).catch(() => {
-            // Ignore errors if popup is closed
-        });
+        safeBroadcast(message);
     }
     // Handle stop request from popup
     if (message.action === 'stopExtraction') {
         try {
             globalThis.__bimay_stopRequested = true;
-            chrome.runtime.sendMessage({ action: 'extractionStopped', message: 'Stop requested' }).catch(() => {});
+            safeBroadcast({ action: 'extractionStopped', message: 'Stop requested' });
         } catch (e) {
             console.warn('Failed to set stop flag', e && e.message);
         }
     }
-    
+
+    // Popup may query running status when opened
+    if (message.action === 'queryExtractionStatus') {
+        sendResponse({ running: !!globalThis.__bimay_isRunning, semester: globalThis.__bimay_currentSemester });
+        return true;
+    }
+
     return true;
 });
 
@@ -53,14 +72,16 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         const tabId = message.tabId;
         const semester = message.semester;
 
-    const safeSend = (msg) => { try { chrome.runtime.sendMessage(msg); } catch (e) { console.warn('sendMessage failed', e); } };
+    
 
     (async () => {
             try {
         // Reset stop flag and tell popup we're starting
         globalThis.__bimay_stopRequested = false;
+        globalThis.__bimay_isRunning = true;
+        globalThis.__bimay_currentSemester = semester;
         // Tell popup we're starting
-        safeSend({ action: 'updateProgress', status: 'Memulai ekstraksi data', message: `Memproses Semester ${semester}` });
+        safeBroadcast({ action: 'updateProgress', status: 'Memulai ekstraksi data', message: `Memproses Semester ${semester}` });
 
                 // Navigate the tab to the semester base URL and wait for it to finish loading
                 const semesterBaseUrls = {
@@ -74,7 +95,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
                 const baseUrl = semesterBaseUrls[semester];
                 if (!baseUrl) {
-                    chrome.runtime.sendMessage({ action: 'extractionError', error: 'Semester tidak dikenali' });
+                    safeBroadcast({ action: 'extractionError', error: 'Semester tidak dikenali' });
                     return;
                 }
 
@@ -104,15 +125,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                 let availableTabs = null;
                     try {
                         if (detectResult && detectResult[0]) {
-                            safeSend({ action: 'updateProgress', status: 'Debug: initial detect result', message: `detectResult present: ${typeof detectResult[0].result}` });
+                            safeBroadcast({ action: 'updateProgress', status: 'Debug: initial detect result', message: `detectResult present: ${typeof detectResult[0].result}` });
                         } else {
-                            safeSend({ action: 'updateProgress', status: 'Debug: initial detect result', message: `detectResult missing or empty` });
+                            safeBroadcast({ action: 'updateProgress', status: 'Debug: initial detect result', message: `detectResult missing or empty` });
                         }
                         if (detectResult && detectResult[0] && detectResult[0].result) {
                             availableTabs = detectResult[0].result;
                         }
                     } catch (e) {
-                        safeSend({ action: 'updateProgress', status: 'Debug: detect parsing error', message: e.message });
+                        safeBroadcast({ action: 'updateProgress', status: 'Debug: detect parsing error', message: e.message });
                 }
 
                 // If content wrappers are not present (e.g., content script didn't auto-inject), try programmatic injection and retry
@@ -123,7 +144,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                         // Small delay to allow the injected script to initialize
                         await new Promise(r => setTimeout(r, 800));
 
-                        safeSend({ action: 'updateProgress', status: 'Debug', message: 'content.js injected, retrying detect' });
+                        safeBroadcast({ action: 'updateProgress', status: 'Debug', message: 'content.js injected, retrying detect' });
 
                         const retry = await chrome.scripting.executeScript({
                             target: { tabId: tabId },
@@ -134,18 +155,18 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
                         if (retry && retry[0]) {
                             try {
-                                safeSend({ action: 'updateProgress', status: 'Debug: retry result', message: `retry present: ${typeof retry[0].result}` });
+                                safeBroadcast({ action: 'updateProgress', status: 'Debug: retry result', message: `retry present: ${typeof retry[0].result}` });
                             } catch (e) {}
                             if (retry[0].result) availableTabs = retry[0].result;
                         }
                     } catch (injErr) {
-                        safeSend({ action: 'extractionError', error: `Gagal meng-inject content script: ${injErr.message}` });
+                        safeBroadcast({ action: 'extractionError', error: `Gagal meng-inject content script: ${injErr.message}` });
                         return;
                     }
                 }
 
                 if (!availableTabs || availableTabs.length === 0) {
-                    safeSend({ action: 'extractionError', error: 'Gagal mendeteksi tab pada halaman. Pastikan content script ter-inject.' });
+                    safeBroadcast({ action: 'extractionError', error: 'Gagal mendeteksi tab pada halaman. Pastikan content script ter-inject.' });
                     return;
                 }
 
@@ -154,14 +175,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
                 // If stop requested before starting, abort
                 if (globalThis.__bimay_stopRequested) {
-                    safeSend({ action: 'extractionStopped', message: 'Ekstraksi dibatalkan sebelum mulai' });
+                    safeBroadcast({ action: 'extractionStopped', message: 'Ekstraksi dibatalkan sebelum mulai' });
                     globalThis.__bimay_stopRequested = false;
                     return;
                 }
 
                 for (const tabType of availableTabs) {
                     if (globalThis.__bimay_stopRequested) {
-                        safeSend({ action: 'extractionStopped', message: 'Ekstraksi dibatalkan saat iterasi tab' });
+                        safeBroadcast({ action: 'extractionStopped', message: 'Ekstraksi dibatalkan saat iterasi tab' });
                         globalThis.__bimay_stopRequested = false;
                         return;
                     }
@@ -177,7 +198,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                     const courses = (res && res[0] && res[0].result) ? res[0].result : [];
                     allCoursesByTab[tabType] = courses;
 
-                    safeSend({ action: 'updateProgress', status: `Mengekstrak courses dari tab ${tabType}`, message: `Ditemukan ${courses.length} mata kuliah di tab ${tabType}` });
+                    safeBroadcast({ action: 'updateProgress', status: `Mengekstrak courses dari tab ${tabType}`, message: `Ditemukan ${courses.length} mata kuliah di tab ${tabType}` });
                 }
 
                 // For each course, navigate to its page and extract sessions
@@ -185,7 +206,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                     const courses = allCoursesByTab[tabType] || [];
                     for (let i = 0; i < courses.length; i++) {
                         if (globalThis.__bimay_stopRequested) {
-                            safeSend({ action: 'extractionStopped', message: 'Ekstraksi dibatalkan selama proses course' });
+                            safeBroadcast({ action: 'extractionStopped', message: 'Ekstraksi dibatalkan selama proses course' });
                             // Try to clear any applied zoom on the page
                             try {
                                 await chrome.scripting.executeScript({ target: { tabId: tabId }, func: () => { return window.__binus_clearSessionZoom ? window.__binus_clearSessionZoom() : null; } });
@@ -195,7 +216,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                         }
                         const course = courses[i];
                         try {
-                            safeSend({ action: 'updateProgress', status: `Mengekstrak sesi ${tabType} (${i + 1}/${courses.length})`, message: `Membuka course: ${course.name}` });
+                            safeBroadcast({ action: 'updateProgress', status: `Mengekstrak sesi ${tabType} (${i + 1}/${courses.length})`, message: `Membuka course: ${course.name}` });
 
                             // Navigate to course page
                             await chrome.tabs.update(tabId, { url: course.url });
@@ -236,7 +257,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                                 });
 
                                 const hasSessions = !!(found && found[0] && found[0].result);
-                                safeSend({ action: 'updateProgress', status: 'Debug: zoom check', message: `hasSessions=${hasSessions}` });
+                                safeBroadcast({ action: 'updateProgress', status: 'Debug: zoom check', message: `hasSessions=${hasSessions}` });
 
                                 // Check whether the zoom wrapper is present on the page
                                 try {
@@ -245,9 +266,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                                         func: () => { return !!window.__binus_applySessionZoom; }
                                     });
                                     const wrapperExists = !!(wrapperExistsRes && wrapperExistsRes[0] && wrapperExistsRes[0].result);
-                                    safeSend({ action: 'updateProgress', status: 'Debug: wrapperExists', message: `wrapperExists=${wrapperExists}` });
+                                    safeBroadcast({ action: 'updateProgress', status: 'Debug: wrapperExists', message: `wrapperExists=${wrapperExists}` });
                                 } catch (e) {
-                                    safeSend({ action: 'updateProgress', status: 'Debug: wrapperExists', message: `error checking wrapper: ${e && e.message}` });
+                                    safeBroadcast({ action: 'updateProgress', status: 'Debug: wrapperExists', message: `error checking wrapper: ${e && e.message}` });
                                 }
                                 if (hasSessions) {
                                     // apply zoom via wrapper; if wrapper missing, inject content.js and retry once
@@ -282,16 +303,16 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                                                 }
                                             });
                                             applied = !!(domZoom && domZoom[0] && domZoom[0].result);
-                                            safeSend({ action: 'updateProgress', status: 'Debug: zoom fallback', message: `domZoomApplied=${applied}` });
+                                            safeBroadcast({ action: 'updateProgress', status: 'Debug: zoom fallback', message: `domZoomApplied=${applied}` });
                                         } catch (e) {
-                                            safeSend({ action: 'updateProgress', status: 'Debug: zoom fallback error', message: String(e && e.message) });
+                                            safeBroadcast({ action: 'updateProgress', status: 'Debug: zoom fallback error', message: String(e && e.message) });
                                         }
                                     }
 
-                                    safeSend({ action: 'updateProgress', status: 'Debug: zoom result', message: `zoomApplied=${applied}` });
+                                    safeBroadcast({ action: 'updateProgress', status: 'Debug: zoom result', message: `zoomApplied=${applied}` });
                                     if (applied) {
                                         // give browser a moment to repaint so the zoom is visible
-                                        safeSend({ action: 'updateProgress', status: 'Debug: zoom wait', message: `waiting for repaint` });
+                                        safeBroadcast({ action: 'updateProgress', status: 'Debug: zoom wait', message: `waiting for repaint` });
                                         await new Promise(r => setTimeout(r, 600));
                                     }
                                 }
@@ -330,7 +351,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                             course.sessions = sessions || [];
                             course.totalSessions = (course.sessions && course.sessions.length) || 0;
 
-                                safeSend({ action: 'updateProgress', status: `Sesi untuk ${course.name}`, message: `Ditemukan ${course.totalSessions} sesi` });
+                                safeBroadcast({ action: 'updateProgress', status: `Sesi untuk ${course.name}`, message: `Ditemukan ${course.totalSessions} sesi` });
 
                                 // Clear the zoom after reading sessions
                                 try {
@@ -343,17 +364,17 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                             // small delay between course navigations
                             await new Promise(r => setTimeout(r, 500));
                         } catch (errCourse) {
-                            safeSend({ action: 'updateProgress', status: `Error memproses course ${course.name}`, message: errCourse.message, type: 'error' });
+                            safeBroadcast({ action: 'updateProgress', status: `Error memproses course ${course.name}`, message: errCourse.message, type: 'error' });
                         }
                     }
                 }
 
                 // Send complete with collected data
                 globalThis.__bimay_stopRequested = false;
-                safeSend({ action: 'extractionComplete', data: { semester, coursesByTab: allCoursesByTab } });
+                safeBroadcast({ action: 'extractionComplete', data: { semester, coursesByTab: allCoursesByTab } });
             } catch (err) {
                 globalThis.__bimay_stopRequested = false;
-                safeSend({ action: 'extractionError', error: err.message });
+                safeBroadcast({ action: 'extractionError', error: err.message });
             }
         })();
 

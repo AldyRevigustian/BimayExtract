@@ -21,7 +21,12 @@ class BinusMayaExtractor {
     }
 
     sendMessage(action, data) {
-        chrome.runtime.sendMessage({ action, ...data });
+        try {
+            const res = chrome.runtime.sendMessage({ action, ...data });
+            if (res && typeof res.then === 'function') res.catch(() => {});
+        } catch (e) {
+            // ignore when no receiver
+        }
     }
 
     async delay(ms) {

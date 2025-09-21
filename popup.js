@@ -25,6 +25,73 @@ document.addEventListener('DOMContentLoaded', function() {
         });
     });
 
+    // Query background for current extraction status so popup can reflect running state
+    (async () => {
+        try {
+            const status = await new Promise(resolve => {
+                chrome.runtime.sendMessage({ action: 'queryExtractionStatus' }, (resp) => resolve(resp));
+            });
+            if (status && status.running) {
+                // show Stop and hide Start
+                startBtn.style.display = 'none';
+                stopBtn.style.display = 'block';
+                stopBtn.disabled = false;
+                // reflect semester if provided
+                if (status.semester) {
+                    selectedSemester = status.semester;
+                    // highlight corresponding button if exists
+                    const btn = document.querySelector(`.semester-btn[data-semester="${status.semester}"]`);
+                    if (btn) {
+                        semesterBtns.forEach(b => b.classList.remove('selected'));
+                        btn.classList.add('selected');
+                    }
+                }
+                progress.classList.add('show');
+                progressText.textContent = 'Ekstraksi sedang berjalan...';
+            }
+        } catch (e) {
+            // ignore
+        }
+    })();
+
+    // Global message listener so popup updates even if opened mid-run
+    const globalMessageListener = function(message) {
+        if (message.action === 'updateProgress') {
+            progressText.textContent = message.status;
+            addLog(message.message, message.type || 'info');
+        }
+
+        if (message.action === 'extractionComplete') {
+            extractedData = message.data;
+            progressText.textContent = 'Ekstraksi selesai!';
+            addLog('Ekstraksi selesai! Data siap untuk didownload', 'success');
+            downloadBtn.style.display = 'block';
+            stopBtn.style.display = 'none';
+            stopBtn.disabled = false;
+            startBtn.style.display = 'block';
+            startBtn.disabled = !selectedSemester;
+        }
+
+        if (message.action === 'extractionError') {
+            addLog(`Error: ${message.error}`, 'error');
+            stopBtn.style.display = 'none';
+            stopBtn.disabled = false;
+            startBtn.style.display = 'block';
+            startBtn.disabled = !selectedSemester;
+        }
+
+        if (message.action === 'extractionStopped') {
+            addLog(message.message || 'Ekstraksi dihentikan', 'info');
+            progressText.textContent = 'Ekstraksi dihentikan';
+            stopBtn.style.display = 'none';
+            stopBtn.disabled = false;
+            startBtn.style.display = 'block';
+            startBtn.disabled = !selectedSemester;
+        }
+    };
+
+    chrome.runtime.onMessage.addListener(globalMessageListener);
+
     // Start extraction process
     startBtn.addEventListener('click', async function() {
         if (!selectedSemester) return;
@@ -62,7 +129,8 @@ document.addEventListener('DOMContentLoaded', function() {
     // Stop extraction when user clicks Stop
     stopBtn.addEventListener('click', function() {
         try {
-            chrome.runtime.sendMessage({ action: 'stopExtraction' });
+            const res = chrome.runtime.sendMessage({ action: 'stopExtraction' });
+            if (res && typeof res.then === 'function') res.catch(() => {});
             addLog('Permintaan penghentian terkirim', 'info');
             // Disable stop button to avoid duplicate clicks
             stopBtn.disabled = true;
@@ -98,46 +166,7 @@ document.addEventListener('DOMContentLoaded', function() {
         if (response && response.success) {
             addLog('Ekstraksi berhasil dimulai', 'success');
             
-            // Listen for updates from background and content script
-            const messageListener = function(message) {
-                if (message.action === 'updateProgress') {
-                    progressText.textContent = message.status;
-                    addLog(message.message, message.type || 'info');
-                }
-
-                if (message.action === 'extractionComplete') {
-                    extractedData = message.data;
-                    progressText.textContent = 'Ekstraksi selesai!';
-                    addLog('Ekstraksi selesai! Data siap untuk didownload', 'success');
-                    downloadBtn.style.display = 'block';
-                    stopBtn.style.display = 'none';
-                    stopBtn.disabled = false;
-                    startBtn.style.display = 'block';
-                    startBtn.disabled = !selectedSemester;
-                    chrome.runtime.onMessage.removeListener(messageListener);
-                }
-
-                if (message.action === 'extractionError') {
-                    addLog(`Error: ${message.error}`, 'error');
-                    stopBtn.style.display = 'none';
-                    stopBtn.disabled = false;
-                    startBtn.style.display = 'block';
-                    startBtn.disabled = !selectedSemester;
-                    chrome.runtime.onMessage.removeListener(messageListener);
-                }
-
-                if (message.action === 'extractionStopped') {
-                    addLog(message.message || 'Ekstraksi dihentikan', 'info');
-                    progressText.textContent = 'Ekstraksi dihentikan';
-                    stopBtn.style.display = 'none';
-                    stopBtn.disabled = false;
-                    startBtn.style.display = 'block';
-                    startBtn.disabled = !selectedSemester;
-                    chrome.runtime.onMessage.removeListener(messageListener);
-                }
-            };
-
-            chrome.runtime.onMessage.addListener(messageListener);
+            // message listener is registered globally on popup load
         } else {
             addLog('Gagal memulai ekstraksi', 'error');
         }
