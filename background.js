@@ -213,12 +213,88 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                                 chrome.tabs.onUpdated.addListener(listener);
                             });
 
-                            // Try to apply zoom on session page (if available)
+                            // Apply zoom only after session elements are present to avoid early zoom errors
                             try {
-                                await chrome.scripting.executeScript({
+                                const found = await chrome.scripting.executeScript({
                                     target: { tabId: tabId },
-                                    func: () => { return window.__binus_applySessionZoom ? window.__binus_applySessionZoom('25%') : null; }
+                                    func: () => {
+                                        return new Promise(resolve => {
+                                            const selector = '.C--tabs.type-4 .tab-item a[id^="tab-link-"]';
+                                            const start = Date.now();
+                                            function check() {
+                                                try {
+                                                    if (document.querySelector(selector)) return resolve(true);
+                                                } catch (e) {
+                                                    // ignore
+                                                }
+                                                if (Date.now() - start > 5000) return resolve(false);
+                                                setTimeout(check, 200);
+                                            }
+                                            check();
+                                        });
+                                    }
                                 });
+
+                                const hasSessions = !!(found && found[0] && found[0].result);
+                                safeSend({ action: 'updateProgress', status: 'Debug: zoom check', message: `hasSessions=${hasSessions}` });
+
+                                // Check whether the zoom wrapper is present on the page
+                                try {
+                                    const wrapperExistsRes = await chrome.scripting.executeScript({
+                                        target: { tabId: tabId },
+                                        func: () => { return !!window.__binus_applySessionZoom; }
+                                    });
+                                    const wrapperExists = !!(wrapperExistsRes && wrapperExistsRes[0] && wrapperExistsRes[0].result);
+                                    safeSend({ action: 'updateProgress', status: 'Debug: wrapperExists', message: `wrapperExists=${wrapperExists}` });
+                                } catch (e) {
+                                    safeSend({ action: 'updateProgress', status: 'Debug: wrapperExists', message: `error checking wrapper: ${e && e.message}` });
+                                }
+                                if (hasSessions) {
+                                    // apply zoom via wrapper; if wrapper missing, inject content.js and retry once
+                                    let applied = false;
+                                    try {
+                                        const zr = await chrome.scripting.executeScript({ target: { tabId: tabId }, func: () => { return window.__binus_applySessionZoom ? window.__binus_applySessionZoom('25%') : null; } });
+                                        applied = !!(zr && zr[0] && zr[0].result);
+                                    } catch (e) {
+                                        applied = false;
+                                    }
+                                    if (!applied) {
+                                        try {
+                                            await chrome.scripting.executeScript({ target: { tabId: tabId }, files: ['content.js'] });
+                                            await new Promise(r => setTimeout(r, 300));
+                                        } catch (injErr) {}
+
+                                        try {
+                                            const zr2 = await chrome.scripting.executeScript({ target: { tabId: tabId }, func: () => { return window.__binus_applySessionZoom ? window.__binus_applySessionZoom('25%') : null; } });
+                                            applied = !!(zr2 && zr2[0] && zr2[0].result);
+                                        } catch (e) { applied = false; }
+                                    }
+                                    // If still not applied, attempt direct DOM zoom as a last resort
+                                    if (!applied) {
+                                        try {
+                                            const domZoom = await chrome.scripting.executeScript({
+                                                target: { tabId: tabId },
+                                                func: () => {
+                                                    try {
+                                                        document.body.style.zoom = '25%';
+                                                        return true;
+                                                    } catch (e) { return false; }
+                                                }
+                                            });
+                                            applied = !!(domZoom && domZoom[0] && domZoom[0].result);
+                                            safeSend({ action: 'updateProgress', status: 'Debug: zoom fallback', message: `domZoomApplied=${applied}` });
+                                        } catch (e) {
+                                            safeSend({ action: 'updateProgress', status: 'Debug: zoom fallback error', message: String(e && e.message) });
+                                        }
+                                    }
+
+                                    safeSend({ action: 'updateProgress', status: 'Debug: zoom result', message: `zoomApplied=${applied}` });
+                                    if (applied) {
+                                        // give browser a moment to repaint so the zoom is visible
+                                        safeSend({ action: 'updateProgress', status: 'Debug: zoom wait', message: `waiting for repaint` });
+                                        await new Promise(r => setTimeout(r, 600));
+                                    }
+                                }
                             } catch (e) {}
 
                             // Try to read sessions via wrapper

@@ -74,6 +74,18 @@ class BinusMayaExtractor {
                 // Extract course ID from href
                 const match = href.match(/\/lms\/course\/([^\/]+)\/session/);
                 if (match) {
+                    // Check course-type inside the same card to filter out placeholders that only contain '-'
+                    let card = element.closest('.card__body') || element.closest('.C--CardClass') || element.parentElement;
+                    let firstTypeText = '';
+                    try {
+                        const firstTypeEl = card ? card.querySelector('.course-type .first-type, .course-type-flag .first-type') : null;
+                        firstTypeText = firstTypeEl ? (firstTypeEl.textContent || '').trim() : '';
+                    } catch (e) {
+                        firstTypeText = '';
+                    }
+
+                    if (firstTypeText === '-') return;
+
                     courses.push({
                         id: match[1],
                         name: title,
