@@ -4,6 +4,9 @@ chrome.runtime.onInstalled.addListener(() => {
     console.log('BinusMaya PPT Downloader extension installed');
 });
 
+// Global stop flag used to request early cancellation of extraction
+globalThis.__bimay_stopRequested = false;
+
 // Handle messages between popup and content script
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     // Forward messages from content script to popup
@@ -15,6 +18,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         chrome.runtime.sendMessage(message).catch(() => {
             // Ignore errors if popup is closed
         });
+    }
+    // Handle stop request from popup
+    if (message.action === 'stopExtraction') {
+        try {
+            globalThis.__bimay_stopRequested = true;
+            chrome.runtime.sendMessage({ action: 'extractionStopped', message: 'Stop requested' }).catch(() => {});
+        } catch (e) {
+            console.warn('Failed to set stop flag', e && e.message);
+        }
     }
     
     return true;
@@ -45,6 +57,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
     (async () => {
             try {
+        // Reset stop flag and tell popup we're starting
+        globalThis.__bimay_stopRequested = false;
         // Tell popup we're starting
         safeSend({ action: 'updateProgress', status: 'Memulai ekstraksi data', message: `Memproses Semester ${semester}` });
 
@@ -138,7 +152,19 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                 // Iterate tabs and for each tab instruct content script to extract courses
                 const allCoursesByTab = {};
 
+                // If stop requested before starting, abort
+                if (globalThis.__bimay_stopRequested) {
+                    safeSend({ action: 'extractionStopped', message: 'Ekstraksi dibatalkan sebelum mulai' });
+                    globalThis.__bimay_stopRequested = false;
+                    return;
+                }
+
                 for (const tabType of availableTabs) {
+                    if (globalThis.__bimay_stopRequested) {
+                        safeSend({ action: 'extractionStopped', message: 'Ekstraksi dibatalkan saat iterasi tab' });
+                        globalThis.__bimay_stopRequested = false;
+                        return;
+                    }
                     // Click the tab and extract courses (no navigation)
                     const res = await chrome.scripting.executeScript({
                         target: { tabId: tabId },
@@ -158,6 +184,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                 for (const tabType of Object.keys(allCoursesByTab)) {
                     const courses = allCoursesByTab[tabType] || [];
                     for (let i = 0; i < courses.length; i++) {
+                        if (globalThis.__bimay_stopRequested) {
+                            safeSend({ action: 'extractionStopped', message: 'Ekstraksi dibatalkan selama proses course' });
+                            // Try to clear any applied zoom on the page
+                            try {
+                                await chrome.scripting.executeScript({ target: { tabId: tabId }, func: () => { return window.__binus_clearSessionZoom ? window.__binus_clearSessionZoom() : null; } });
+                            } catch (e) {}
+                            globalThis.__bimay_stopRequested = false;
+                            return;
+                        }
                         const course = courses[i];
                         try {
                             safeSend({ action: 'updateProgress', status: `Mengekstrak sesi ${tabType} (${i + 1}/${courses.length})`, message: `Membuka course: ${course.name}` });
@@ -238,8 +273,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                 }
 
                 // Send complete with collected data
+                globalThis.__bimay_stopRequested = false;
                 safeSend({ action: 'extractionComplete', data: { semester, coursesByTab: allCoursesByTab } });
             } catch (err) {
+                globalThis.__bimay_stopRequested = false;
                 safeSend({ action: 'extractionError', error: err.message });
             }
         })();

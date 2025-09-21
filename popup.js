@@ -5,6 +5,7 @@ document.addEventListener('DOMContentLoaded', function() {
     // Semester selection
     const semesterBtns = document.querySelectorAll('.semester-btn');
     const startBtn = document.getElementById('startProcess');
+    const stopBtn = document.getElementById('stopProcess');
     const downloadBtn = document.getElementById('downloadJson');
     const progress = document.getElementById('progress');
     const progressText = document.getElementById('progressText');
@@ -39,13 +40,29 @@ document.addEventListener('DOMContentLoaded', function() {
                 return;
             }
 
+            // Show stop button and disable start button while running
+            stopBtn.style.display = 'block';
+            startBtn.disabled = true;
+
             // Start the extraction process via background orchestration
             await startExtraction(tab.id, selectedSemester);
             
         } catch (error) {
             addLog(`Error: ${error.message}`, 'error');
         } finally {
-            startBtn.disabled = false;
+            // leave UI state to message handlers (they will hide stop button on complete/stop)
+        }
+    });
+
+    // Stop extraction when user clicks Stop
+    stopBtn.addEventListener('click', function() {
+        try {
+            chrome.runtime.sendMessage({ action: 'stopExtraction' });
+            addLog('Permintaan penghentian terkirim', 'info');
+            // Disable stop button to avoid duplicate clicks
+            stopBtn.disabled = true;
+        } catch (e) {
+            addLog('Gagal mengirim stop request', 'error');
         }
     });
 
@@ -76,26 +93,43 @@ document.addEventListener('DOMContentLoaded', function() {
         if (response && response.success) {
             addLog('Ekstraksi berhasil dimulai', 'success');
             
-            // Listen for updates from content script
-            chrome.runtime.onMessage.addListener(function messageListener(message) {
+            // Listen for updates from background and content script
+            const messageListener = function(message) {
                 if (message.action === 'updateProgress') {
                     progressText.textContent = message.status;
                     addLog(message.message, message.type || 'info');
                 }
-                
+
                 if (message.action === 'extractionComplete') {
                     extractedData = message.data;
                     progressText.textContent = 'Ekstraksi selesai!';
                     addLog('Ekstraksi selesai! Data siap untuk didownload', 'success');
                     downloadBtn.style.display = 'block';
+                    stopBtn.style.display = 'none';
+                    stopBtn.disabled = false;
+                    startBtn.disabled = false;
                     chrome.runtime.onMessage.removeListener(messageListener);
                 }
-                
+
                 if (message.action === 'extractionError') {
                     addLog(`Error: ${message.error}`, 'error');
+                    stopBtn.style.display = 'none';
+                    stopBtn.disabled = false;
+                    startBtn.disabled = false;
                     chrome.runtime.onMessage.removeListener(messageListener);
                 }
-            });
+
+                if (message.action === 'extractionStopped') {
+                    addLog(message.message || 'Ekstraksi dihentikan', 'info');
+                    progressText.textContent = 'Ekstraksi dihentikan';
+                    stopBtn.style.display = 'none';
+                    stopBtn.disabled = false;
+                    startBtn.disabled = false;
+                    chrome.runtime.onMessage.removeListener(messageListener);
+                }
+            };
+
+            chrome.runtime.onMessage.addListener(messageListener);
         } else {
             addLog('Gagal memulai ekstraksi', 'error');
         }
