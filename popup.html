@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <style>
+        body {
+            width: 400px;
+            padding: 20px;
+            font-family: Arial, sans-serif;
+        }
+        .header {
+            text-align: center;
+            margin-bottom: 20px;
+            color: #f3931b;
+        }
+        .semester-selection {
+            margin-bottom: 20px;
+        }
+        .semester-grid {
+            display: grid;
+            grid-template-columns: repeat(2, 1fr);
+            gap: 10px;
+            margin-bottom: 20px;
+        }
+        .semester-btn {
+            padding: 10px;
+            border: 2px solid #f3931b;
+            background: white;
+            color: #f3931b;
+            cursor: pointer;
+            border-radius: 5px;
+            font-weight: bold;
+            transition: all 0.3s;
+        }
+        .semester-btn:hover {
+            background: #f3931b;
+            color: white;
+        }
+        .semester-btn.selected {
+            background: #f3931b;
+            color: white;
+        }
+        .start-btn {
+            width: 100%;
+            padding: 12px;
+            background: #28a745;
+            color: white;
+            border: none;
+            border-radius: 5px;
+            font-size: 16px;
+            cursor: pointer;
+            margin-bottom: 10px;
+        }
+        .start-btn:hover {
+            background: #218838;
+        }
+        .start-btn:disabled {
+            background: #ccc;
+            cursor: not-allowed;
+        }
+        .progress {
+            margin-top: 20px;
+            padding: 10px;
+            background: #f8f9fa;
+            border-radius: 5px;
+            border-left: 4px solid #f3931b;
+            display: none;
+        }
+        .progress.show {
+            display: block;
+        }
+        .log {
+            height: 150px;
+            overflow-y: auto;
+            background: #f8f9fa;
+            padding: 10px;
+            border-radius: 5px;
+            font-family: monospace;
+            font-size: 12px;
+            line-height: 1.4;
+            margin-top: 10px;
+        }
+        .download-btn {
+            width: 100%;
+            padding: 10px;
+            background: #007bff;
+            color: white;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            margin-top: 10px;
+        }
+        .download-btn:hover {
+            background: #0056b3;
+        }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <h2>BinusMaya PPT Downloader</h2>
+    </div>
+    
+    <div class="semester-selection">
+        <h3>Pilih Semester:</h3>
+        <div class="semester-grid">
+            <button class="semester-btn" data-semester="1">Semester 1</button>
+            <button class="semester-btn" data-semester="2">Semester 2</button>
+            <button class="semester-btn" data-semester="3">Semester 3</button>
+            <button class="semester-btn" data-semester="4">Semester 4</button>
+            <button class="semester-btn" data-semester="5">Semester 5</button>
+            <button class="semester-btn" data-semester="6">Semester 6</button>
+        </div>
+    </div>
+
+    <button id="startProcess" class="start-btn" disabled>Mulai Ekstraksi</button>
+    <button id="downloadJson" class="download-btn" style="display: none;">Download JSON Data</button>
+
+    <div id="progress" class="progress">
+        <div><strong>Progress:</strong> <span id="progressText">Memulai...</span></div>
+        <div id="progressLog" class="log"></div>
+    </div>
+
+    <script src="popup.js"></script>
+</body>
+</html>

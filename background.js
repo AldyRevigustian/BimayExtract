@@ -1,0 +1,250 @@
+// BinusMaya PPT Downloader - Background Script
+
+chrome.runtime.onInstalled.addListener(() => {
+    console.log('BinusMaya PPT Downloader extension installed');
+});
+
+// Handle messages between popup and content script
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    // Forward messages from content script to popup
+    if (message.action === 'updateProgress' || 
+        message.action === 'extractionComplete' || 
+        message.action === 'extractionError') {
+        
+        // Broadcast to all extension contexts (popup)
+        chrome.runtime.sendMessage(message).catch(() => {
+            // Ignore errors if popup is closed
+        });
+    }
+    
+    return true;
+});
+
+// Optional: Add context menu for quick access
+chrome.contextMenus.create({
+    id: "binusmaya-extractor",
+    title: "Extract BinusMaya Data",
+    contexts: ["page"],
+    documentUrlPatterns: ["https://lms.binus.ac.id/*"]
+});
+
+chrome.contextMenus.onClicked.addListener((info, tab) => {
+    if (info.menuItemId === "binusmaya-extractor") {
+        // Open popup or perform action
+        chrome.action.openPopup();
+    }
+});
+
+// Orchestrate extraction when requested by popup
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    if (message.action === 'startExtractionFromPopup') {
+        const tabId = message.tabId;
+        const semester = message.semester;
+
+    const safeSend = (msg) => { try { chrome.runtime.sendMessage(msg); } catch (e) { console.warn('sendMessage failed', e); } };
+
+    (async () => {
+            try {
+        // Tell popup we're starting
+        safeSend({ action: 'updateProgress', status: 'Memulai ekstraksi data', message: `Memproses Semester ${semester}` });
+
+                // Navigate the tab to the semester base URL and wait for it to finish loading
+                const semesterBaseUrls = {
+                    1: 'https://lms.binus.ac.id/lms/course/2310',
+                    2: 'https://lms.binus.ac.id/lms/course/2320',
+                    3: 'https://lms.binus.ac.id/lms/course/2410',
+                    4: 'https://lms.binus.ac.id/lms/course/2420',
+                    5: 'https://lms.binus.ac.id/lms/course/2510',
+                    6: 'https://lms.binus.ac.id/lms/course/2520'
+                };
+
+                const baseUrl = semesterBaseUrls[semester];
+                if (!baseUrl) {
+                    chrome.runtime.sendMessage({ action: 'extractionError', error: 'Semester tidak dikenali' });
+                    return;
+                }
+
+                await chrome.tabs.update(tabId, { url: baseUrl });
+
+                // Wait for tab to complete loading
+                await new Promise((resolve, reject) => {
+                    const timeout = setTimeout(() => reject(new Error('Timeout menunggu tab load')), 15000);
+                    const listener = (updatedTabId, changeInfo) => {
+                        if (updatedTabId === tabId && changeInfo.status === 'complete') {
+                            chrome.tabs.onUpdated.removeListener(listener);
+                            clearTimeout(timeout);
+                            resolve();
+                        }
+                    };
+                    chrome.tabs.onUpdated.addListener(listener);
+                });
+
+                // Now read available tabs from the page without navigating
+                let detectResult = await chrome.scripting.executeScript({
+                    target: { tabId: tabId },
+                    func: () => {
+                        return window.__binus_readAvailableTabs ? window.__binus_readAvailableTabs() : null;
+                    }
+                });
+
+                let availableTabs = null;
+                    try {
+                        if (detectResult && detectResult[0]) {
+                            safeSend({ action: 'updateProgress', status: 'Debug: initial detect result', message: `detectResult present: ${typeof detectResult[0].result}` });
+                        } else {
+                            safeSend({ action: 'updateProgress', status: 'Debug: initial detect result', message: `detectResult missing or empty` });
+                        }
+                        if (detectResult && detectResult[0] && detectResult[0].result) {
+                            availableTabs = detectResult[0].result;
+                        }
+                    } catch (e) {
+                        safeSend({ action: 'updateProgress', status: 'Debug: detect parsing error', message: e.message });
+                }
+
+                // If content wrappers are not present (e.g., content script didn't auto-inject), try programmatic injection and retry
+                if (!availableTabs || availableTabs.length === 0) {
+                    try {
+                        await chrome.scripting.executeScript({ target: { tabId: tabId }, files: ['content.js'] });
+
+                        // Small delay to allow the injected script to initialize
+                        await new Promise(r => setTimeout(r, 800));
+
+                        safeSend({ action: 'updateProgress', status: 'Debug', message: 'content.js injected, retrying detect' });
+
+                        const retry = await chrome.scripting.executeScript({
+                            target: { tabId: tabId },
+                            func: () => {
+                                return window.__binus_readAvailableTabs ? window.__binus_readAvailableTabs() : null;
+                            }
+                        });
+
+                        if (retry && retry[0]) {
+                            try {
+                                safeSend({ action: 'updateProgress', status: 'Debug: retry result', message: `retry present: ${typeof retry[0].result}` });
+                            } catch (e) {}
+                            if (retry[0].result) availableTabs = retry[0].result;
+                        }
+                    } catch (injErr) {
+                        safeSend({ action: 'extractionError', error: `Gagal meng-inject content script: ${injErr.message}` });
+                        return;
+                    }
+                }
+
+                if (!availableTabs || availableTabs.length === 0) {
+                    safeSend({ action: 'extractionError', error: 'Gagal mendeteksi tab pada halaman. Pastikan content script ter-inject.' });
+                    return;
+                }
+
+                // Iterate tabs and for each tab instruct content script to extract courses
+                const allCoursesByTab = {};
+
+                for (const tabType of availableTabs) {
+                    // Click the tab and extract courses (no navigation)
+                    const res = await chrome.scripting.executeScript({
+                        target: { tabId: tabId },
+                        func: (tabName) => {
+                            return window.__binus_clickTabAndExtractCourses ? window.__binus_clickTabAndExtractCourses(tabName) : [];
+                        },
+                        args: [tabType]
+                    });
+
+                    const courses = (res && res[0] && res[0].result) ? res[0].result : [];
+                    allCoursesByTab[tabType] = courses;
+
+                    safeSend({ action: 'updateProgress', status: `Mengekstrak courses dari tab ${tabType}`, message: `Ditemukan ${courses.length} mata kuliah di tab ${tabType}` });
+                }
+
+                // For each course, navigate to its page and extract sessions
+                for (const tabType of Object.keys(allCoursesByTab)) {
+                    const courses = allCoursesByTab[tabType] || [];
+                    for (let i = 0; i < courses.length; i++) {
+                        const course = courses[i];
+                        try {
+                            safeSend({ action: 'updateProgress', status: `Mengekstrak sesi ${tabType} (${i + 1}/${courses.length})`, message: `Membuka course: ${course.name}` });
+
+                            // Navigate to course page
+                            await chrome.tabs.update(tabId, { url: course.url });
+
+                            // Wait for page load
+                            await new Promise((resolve, reject) => {
+                                const timeout = setTimeout(() => reject(new Error('Timeout menunggu course page load')), 15000);
+                                const listener = (updatedTabId, changeInfo) => {
+                                    if (updatedTabId === tabId && changeInfo.status === 'complete') {
+                                        chrome.tabs.onUpdated.removeListener(listener);
+                                        clearTimeout(timeout);
+                                        resolve();
+                                    }
+                                };
+                                chrome.tabs.onUpdated.addListener(listener);
+                            });
+
+                            // Try to apply zoom on session page (if available)
+                            try {
+                                await chrome.scripting.executeScript({
+                                    target: { tabId: tabId },
+                                    func: () => { return window.__binus_applySessionZoom ? window.__binus_applySessionZoom('25%') : null; }
+                                });
+                            } catch (e) {}
+
+                            // Try to read sessions via wrapper
+                            let sessionsRes = await chrome.scripting.executeScript({
+                                target: { tabId: tabId },
+                                func: () => {
+                                    return window.__binus_readSessionsFromPage ? window.__binus_readSessionsFromPage() : null;
+                                }
+                            });
+
+                            let sessions = [];
+                            if (sessionsRes && sessionsRes[0] && sessionsRes[0].result) {
+                                sessions = sessionsRes[0].result;
+                            }
+
+                            // If wrapper not present or returned null, try injecting content.js then retry
+                            if ((!sessions || sessions.length === 0) && (!sessionsRes || !sessionsRes[0] || sessionsRes[0].result == null)) {
+                                try {
+                                    await chrome.scripting.executeScript({ target: { tabId: tabId }, files: ['content.js'] });
+                                    await new Promise(r => setTimeout(r, 800));
+                                    const retrySessions = await chrome.scripting.executeScript({
+                                        target: { tabId: tabId },
+                                        func: () => {
+                                            return window.__binus_readSessionsFromPage ? window.__binus_readSessionsFromPage() : null;
+                                        }
+                                    });
+                                    if (retrySessions && retrySessions[0] && retrySessions[0].result) sessions = retrySessions[0].result;
+                                } catch (injErr) {
+                                    // ignore injection error for sessions and continue
+                                }
+                            }
+
+                            course.sessions = sessions || [];
+                            course.totalSessions = (course.sessions && course.sessions.length) || 0;
+
+                                safeSend({ action: 'updateProgress', status: `Sesi untuk ${course.name}`, message: `Ditemukan ${course.totalSessions} sesi` });
+
+                                // Clear the zoom after reading sessions
+                                try {
+                                    await chrome.scripting.executeScript({
+                                        target: { tabId: tabId },
+                                        func: () => { return window.__binus_clearSessionZoom ? window.__binus_clearSessionZoom() : null; }
+                                    });
+                                } catch (e) {}
+
+                            // small delay between course navigations
+                            await new Promise(r => setTimeout(r, 500));
+                        } catch (errCourse) {
+                            safeSend({ action: 'updateProgress', status: `Error memproses course ${course.name}`, message: errCourse.message, type: 'error' });
+                        }
+                    }
+                }
+
+                // Send complete with collected data
+                safeSend({ action: 'extractionComplete', data: { semester, coursesByTab: allCoursesByTab } });
+            } catch (err) {
+                safeSend({ action: 'extractionError', error: err.message });
+            }
+        })();
+
+        sendResponse({ success: true });
+        return true;
+    }
+});

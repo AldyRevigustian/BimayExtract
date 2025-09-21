@@ -1,0 +1,30 @@
+{
+  "manifest_version": 3,
+  "name": "BinusMaya PPT Downloader",
+  "version": "1.0.0",
+  "description": "Otomatisasi download PPT dari LMS BinusMaya",
+  "permissions": [
+    "activeTab",
+    "storage",
+    "downloads",
+    "contextMenus",
+    "scripting",
+    "tabs"
+  ],
+  "host_permissions": [
+    "https://lms.binus.ac.id/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://lms.binus.ac.id/*"],
+      "js": ["content.js"]
+    }
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "BinusMaya PPT Downloader"
+  }
+}
