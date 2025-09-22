@@ -100,6 +100,9 @@ document.addEventListener('DOMContentLoaded', function() {
         progress.classList.add('show');
         progressText.textContent = 'Memulai ekstraksi...';
         progressLog.innerHTML = '';
+        // Hide previous download button and clear previously extracted data
+        downloadBtn.style.display = 'none';
+        extractedData = null;
 
         try {
             // Get active tab
