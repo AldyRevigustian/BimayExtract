@@ -455,3 +455,65 @@ window.__binus_clearSessionZoom = () => {
         return false;
     }
 };
+
+// Scan current session page for resource items and identify PPTs
+window.__binus_listSessionResources = () => {
+    try {
+        const items = [];
+        const nodes = document.querySelectorAll('li.activity-item-lms');
+        nodes.forEach(node => {
+            try {
+                const draggableId = node.getAttribute('data-rbd-draggable-id') || '';
+                // find title text inside resource item
+                const titleEl = node.querySelector('.resource-item .d-flex.pointer') || node.querySelector('.resource-item') || node;
+                const titleText = titleEl ? (titleEl.textContent || '').trim() : '';
+                // detect PPT by presence of descendant g#icn-article
+                const isPpt = !!node.querySelector('g#icn-article');
+                items.push({ id: draggableId, title: titleText, isPpt });
+            } catch (e) {}
+        });
+        return items;
+    } catch (e) {
+        return [];
+    }
+};
+
+// Click a resource element by resource draggable id or by download_resource_{id} id
+window.__binus_clickResource = (resourceId) => {
+    try {
+        // try id prefixed
+        let el = document.getElementById(`download_resource_${resourceId}`);
+        if (!el) {
+            // fallback: find li with data-rbd-draggable-id
+            el = document.querySelector(`li.activity-item-lms[data-rbd-draggable-id="${resourceId}"]`);
+            if (el) {
+                // try to find a clickable child
+                const btn = el.querySelector('.pointer, .resource-item, [id^="download_resource_"]') || el;
+                btn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+                return true;
+            }
+        } else {
+            el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+            return true;
+        }
+        return false;
+    } catch (e) {
+        return false;
+    }
+};
+
+// Relay messages posted from page context (interceptor) back to the extension
+window.addEventListener('message', (ev) => {
+    try {
+        if (!ev.data || ev.source !== window) return;
+        if (ev.data && ev.data.__binus_intercept) {
+            // forward to extension
+            try {
+                const payload = ev.data.payload;
+                const msg = { action: 'interceptedResource', payload };
+                const res = chrome.runtime.sendMessage(msg);
+                if (res && typeof res.then === 'function') res.catch(() => {});
+            } catch (e) {}
+        }
+    } catch (e) {}
+}, false);

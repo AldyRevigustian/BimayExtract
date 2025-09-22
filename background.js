@@ -51,6 +51,263 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
 });
 
+// Handle startDownloadFromJson request
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    if (message.action === 'startDownloadFromJson') {
+        const data = message.data;
+        (async () => {
+                try {
+                    if (!data || !data.semester || !data.coursesByTab) {
+                        safeBroadcast({ action: 'downloadError', message: 'JSON tidak valid' });
+                        return;
+                    }
+
+                globalThis.__bimay_stopRequested = false;
+                globalThis.__bimay_isRunning = true;
+                globalThis.__bimay_currentSemester = data.semester;
+
+                // Open or reuse a background tab for navigation
+                const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+                const useTabId = (tabs && tabs[0]) ? tabs[0].id : null;
+
+                const tabTypes = Object.keys(data.coursesByTab || {});
+                for (let tIdx = 0; tIdx < tabTypes.length; tIdx++) {
+                    const tabType = tabTypes[tIdx];
+                    const courses = data.coursesByTab[tabType] || [];
+                    for (let cIdx = 0; cIdx < courses.length; cIdx++) {
+                        const course = courses[cIdx];
+                        if (globalThis.__bimay_stopRequested) {
+                            safeBroadcast({ action: 'downloadStopped', message: 'Download dibatalkan' });
+                            globalThis.__bimay_isRunning = false;
+                            globalThis.__bimay_stopRequested = false;
+                            return;
+                        }
+
+                        const sessionsArr = course.sessions || [];
+                        for (let sIdx = 0; sIdx < sessionsArr.length; sIdx++) {
+                            const session = sessionsArr[sIdx];
+                            if (globalThis.__bimay_stopRequested) break;
+                            try {
+                                // Broadcast precise progress: tab, course index, session index (download pane)
+                                safeBroadcast({ action: 'downloadProgress', message: `Tab ${tabType} — Course ${cIdx + 1}/${courses.length}: ${course.name} — Session ${sIdx + 1}/${sessionsArr.length}: ${session.name}` });
+                                // Navigate tab to session url
+                                if (useTabId) await chrome.tabs.update(useTabId, { url: session.url });
+
+                                // wait for load
+                                await new Promise((resolve, reject) => {
+                                    const timeout = setTimeout(() => reject(new Error('Timeout load session')), 10000);
+                                    const listener = (updatedTabId, changeInfo) => {
+                                        if (updatedTabId === useTabId && changeInfo.status === 'complete') {
+                                            chrome.tabs.onUpdated.removeListener(listener);
+                                            clearTimeout(timeout);
+                                            resolve();
+                                        }
+                                    };
+                                    chrome.tabs.onUpdated.addListener(listener);
+                                }).catch(() => {});
+
+                                    // Wait for session resource DOM to appear (dynamic loading)
+                                    try {
+                                        safeBroadcast({ action: 'updateProgress', status: 'debug', message: 'Menunggu elemen resource muncul...' });
+                                        const waitRes = await chrome.scripting.executeScript({
+                                            target: { tabId: useTabId },
+                                            func: () => {
+                                                return new Promise(resolve => {
+                                                    const selector = 'li.activity-item-lms, .activity-item-lms, [data-rbd-draggable-id]';
+                                                    const start = Date.now();
+                                                    function check() {
+                                                        try {
+                                                            // If content helper is already present and returns items, treat as ready
+                                                            if (window.__binus_listSessionResources && typeof window.__binus_listSessionResources === 'function') {
+                                                                try {
+                                                                    const arr = window.__binus_listSessionResources();
+                                                                    if (arr && arr.length > 0) return resolve(true);
+                                                                } catch (e) {}
+                                                            }
+                                                            if (document.querySelector(selector)) return resolve(true);
+                                                        } catch (e) {
+                                                            // ignore DOM access errors
+                                                        }
+                                                        if (Date.now() - start > 10000) return resolve(false);
+                                                        setTimeout(check, 250);
+                                                    }
+                                                    check();
+                                                });
+                                            }
+                                        });
+                                        const ready = !!(waitRes && waitRes[0] && waitRes[0].result);
+                                        safeBroadcast({ action: 'updateProgress', status: 'debug', message: `Resource-ready=${ready}` });
+                                    } catch (e) {
+                                        safeBroadcast({ action: 'updateProgress', status: 'debug', message: `Wait-for-resources error: ${e && e.message}` });
+                                    }
+
+                                // Ensure content helper exists
+                                try {
+                                    await chrome.scripting.executeScript({ target: { tabId: useTabId }, files: ['content.js'] });
+                                } catch (e) {}
+                                // Inject page interceptor to capture API JSON responses if not already present
+                                try {
+                                    await chrome.scripting.executeScript({
+                                        target: { tabId: useTabId },
+                                        func: () => {
+                                            if (window.__binus_pageInterceptorInstalled) return true;
+                                            window.__binus_pageInterceptorInstalled = true;
+                                            (function() {
+                                                const origFetch = window.fetch;
+                                                window.fetch = function(input, init) {
+                                                    return origFetch.apply(this, arguments).then(async res => {
+                                                        try {
+                                                            const url = (typeof input === 'string') ? input : (input && input.url);
+                                                            if (url && url.includes('/ClassSession/') && url.includes('/Session/Resource/')) {
+                                                                // clone and get JSON
+                                                                const clone = res.clone();
+                                                                clone.json().then(j => {
+                                                                    window.postMessage({ __binus_intercept: true, payload: { url, json: j } }, '*');
+                                                                }).catch(()=>{});
+                                                            }
+                                                        } catch (e) {}
+                                                        return res;
+                                                    });
+                                                };
+                                                // XHR hook
+                                                const origXhrOpen = XMLHttpRequest.prototype.open;
+                                                const origXhrSend = XMLHttpRequest.prototype.send;
+                                                XMLHttpRequest.prototype.open = function() {
+                                                    this.__binus_xhr_url = arguments[1];
+                                                    return origXhrOpen.apply(this, arguments);
+                                                };
+                                                XMLHttpRequest.prototype.send = function() {
+                                                    const xhr = this;
+                                                    const url = xhr.__binus_xhr_url || '';
+                                                    this.addEventListener('load', function() {
+                                                        try {
+                                                            if (url && url.includes('/ClassSession/') && url.includes('/Session/Resource/')) {
+                                                                try {
+                                                                    const ct = xhr.getResponseHeader('Content-Type') || '';
+                                                                    let json = null;
+                                                                    try { json = JSON.parse(xhr.responseText); } catch(e){}
+                                                                    window.postMessage({ __binus_intercept: true, payload: { url, json, contentType: ct } }, '*');
+                                                                } catch(e){}
+                                                            }
+                                                        } catch(e){}
+                                                    });
+                                                    return origXhrSend.apply(this, arguments);
+                                                };
+                                            })();
+                                            return true;
+                                        }
+                                    });
+                                } catch (e) {}
+
+                                // Ask page for resources
+                                const res = await chrome.scripting.executeScript({ target: { tabId: useTabId }, func: () => { return window.__binus_listSessionResources ? window.__binus_listSessionResources() : null; } });
+                                const resources = (res && res[0] && res[0].result) ? res[0].result : [];
+
+                                const pptResources = resources.filter(r => r && r.isPpt && r.id);
+                                for (const ppt of pptResources) {
+                                    if (globalThis.__bimay_stopRequested) break;
+                                    try {
+                                        const sessionId = session.id;
+                                        const pptId = ppt.id;
+
+                                        // install a one-time listener for intercepted response
+                                        const intercepted = await new Promise(resolve => {
+                                            let resolved = false;
+                                            const cleanup = () => {
+                                                try { chrome.runtime.onMessage.removeListener(onMsg); } catch(e){}
+                                                try { chrome.downloads.onCreated.removeListener(onDownload); } catch(e){}
+                                                try { clearTimeout(fallbackT); } catch(e){}
+                                            };
+
+                                            const onMsg = (msg, sender) => {
+                                                try {
+                                                    if (msg && msg.action === 'interceptedResource' && msg.payload && msg.payload.url && msg.payload.url.includes(sessionId) && msg.payload.url.includes(pptId)) {
+                                                        if (resolved) return;
+                                                        resolved = true;
+                                                        cleanup();
+                                                        resolve({ type: 'intercept', payload: msg.payload });
+                                                    }
+                                                } catch (e) {}
+                                            };
+                                            chrome.runtime.onMessage.addListener(onMsg);
+
+                                            const onDownload = (downloadItem) => {
+                                                try {
+                                                    if (resolved) return;
+                                                    // Treat any new download started shortly after click as the expected download
+                                                    resolved = true;
+                                                    cleanup();
+                                                    resolve({ type: 'downloadCreated', item: downloadItem });
+                                                } catch (e) {}
+                                            };
+                                            chrome.downloads.onCreated.addListener(onDownload);
+
+                                            // trigger a click on the resource element in page context
+                                            chrome.scripting.executeScript({ target: { tabId: useTabId }, func: (rid) => { return window.__binus_clickResource ? window.__binus_clickResource(rid) : false; }, args: [ppt.id] }).catch(() => {});
+
+                                            // Inform UI that we triggered the click so it doesn't look stalled
+                                            try { safeBroadcast({ action: 'downloadProgress', message: `Klik resource ${ppt.id}` }); } catch (e) {}
+
+                                            // fallback timeout: shorter to avoid long idle waits when interception isn't coming
+                                            const fallbackT = setTimeout(() => {
+                                                try {
+                                                    if (resolved) return;
+                                                    resolved = true;
+                                                    cleanup();
+                                                    resolve(null);
+                                                } catch (e) {}
+                                            }, 700);
+                                        });
+
+                                        // if intercepted payload contains json.url (blob SAS URL), download it
+                                        if (intercepted && intercepted.type === 'intercept' && intercepted.payload && intercepted.payload.json && intercepted.payload.json.url) {
+                                            const resourceJson = intercepted.payload.json;
+                                            const blobUrl = resourceJson.url;
+                                            const safe = (s) => (s || '').replace(/[\\/:*?"<>|]/g, '-').replace(/\s+/g, ' ').trim();
+                                            const semesterFolder = `semester-${safe(data.semester)}`;
+                                            const typeFolder = safe(tabType || 'unknown');
+                                            const courseFolder = safe(course.name || course.id || 'course');
+                                            const baseName = safe(`${session.name || 'session'} - ${resourceJson.name || ppt.title || ppt.id}`) || ppt.id;
+                                            const filename = `${semesterFolder}/${typeFolder}/${courseFolder}/${baseName}${(blobUrl.toLowerCase().endsWith('.pptx') ? '' : '.pptx')}`;
+                                            await chrome.downloads.download({ url: blobUrl, filename: filename, saveAs: false }).catch((e) => {
+                                                safeBroadcast({ action: 'downloadError', message: `Gagal download ${filename}: ${e && e.message}` });
+                                            });
+                                            safeBroadcast({ action: 'downloaded', message: `Downloaded: ${filename}` });
+                                        } else if (intercepted && intercepted.type === 'downloadCreated' && intercepted.item) {
+                                            // A download was created by the page (not via extension). Report it as downloaded.
+                                            const di = intercepted.item;
+                                            const name = di.filename || (di.url ? di.url.split('/').pop() : 'download');
+                                            safeBroadcast({ action: 'downloaded', message: `Detected page download: ${name}` });
+                                        } else {
+                                            // No interception and no download detected — report as informational only
+                                            safeBroadcast({ action: 'downloadProgress', message: `Intercept tidak diterima untuk session=${sessionId} resource=${pptId}; tidak ada download terdeteksi.` });
+                                        }
+
+                                        // small delay between downloads
+                                        await new Promise(r => setTimeout(r, 600));
+                                    } catch (e) {
+                                        safeBroadcast({ action: 'updateProgress', status: 'downloadError', message: String(e && e.message) });
+                                    }
+                                }
+                            } catch (e) {
+                                safeBroadcast({ action: 'updateProgress', status: 'downloadError', message: `Error processing session ${session && session.name}: ${e && e.message}` });
+                            }
+                        }
+                    }
+                }
+
+                globalThis.__bimay_isRunning = false;
+                safeBroadcast({ action: 'downloadComplete', message: 'Download selesai' });
+            } catch (e) {
+                globalThis.__bimay_isRunning = false;
+                safeBroadcast({ action: 'downloadError', message: String(e && e.message) });
+            }
+        })();
+        sendResponse({ success: true });
+        return true;
+    }
+});
+
 // Optional: Add context menu for quick access
 chrome.contextMenus.create({
     id: "binusmaya-extractor",

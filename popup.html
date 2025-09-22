@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <html>
+
 <head>
     <meta charset="utf-8">
     <style>
@@ -8,20 +9,108 @@
             padding: 20px;
             font-family: Arial, sans-serif;
         }
+
         .header {
             text-align: center;
             margin-bottom: 20px;
             color: #f3931b;
         }
+
+        .tabs {
+            display: inline-flex;
+            gap: 6px;
+            background: transparent;
+            border-radius: 999px;
+            padding: 4px;
+            align-items: center;
+            justify-content: center;
+            margin-bottom: 10px;
+        }
+
+        .tab-btn {
+            appearance: none;
+            -webkit-appearance: none;
+            border: 2px solid transparent;
+            background: #fff;
+            padding: 8px 14px;
+            cursor: pointer;
+            font-weight: 700;
+            color: #444;
+            border-radius: 999px;
+            box-sizing: border-box;
+            box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+            transition: transform .08s ease, background .12s ease;
+            min-width: 90px;
+            text-align: center;
+        }
+
+        .tab-btn:hover {
+            transform: translateY(-1px);
+        }
+
+        .tab-btn.selected {
+            background: linear-gradient(90deg, #f3931b, #ff8a00);
+            color: #fff;
+            box-shadow: 0 4px 12px rgba(243, 147, 27, 0.18);
+        }
+
+        /* Inactive tab visual: orange border and text to match semester buttons */
+        .tab-btn:not(.selected) {
+            border-color: #f3931b;
+            color: #f3931b;
+            background: white;
+        }
+
+        /* download pane controls */
+        .file-row {
+            display: flex;
+            flex-direction: column;
+            align-items: stretch;
+            margin-top: 6px;
+        }
+
+        #jsonFile {
+            padding: 8px 10px;
+            border-radius: 8px;
+            border: 1px solid #e6e6e6;
+            background: #fff;
+            width: 100%;
+            box-sizing: border-box;
+            cursor: pointer;
+        }
+
+        #jsonInfo {
+            color: #333;
+            margin-top: 8px;
+        }
+
+        #uploadedFilename {
+            margin-top: 6px;
+            color: #666;
+            font-size: 12px;
+        }
+
+        #startDownload:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+        }
+
+        #downloadLog {
+            background: #fbfbfd;
+            border: 1px solid #eee;
+        }
+
         .semester-selection {
             margin-bottom: 20px;
         }
+
         .semester-grid {
             display: grid;
             grid-template-columns: repeat(2, 1fr);
             gap: 10px;
             margin-bottom: 20px;
         }
+
         .semester-btn {
             padding: 10px;
             border: 2px solid #f3931b;
@@ -32,14 +121,17 @@
             font-weight: bold;
             transition: all 0.3s;
         }
+
         .semester-btn:hover {
             background: #f3931b;
             color: white;
         }
+
         .semester-btn.selected {
             background: #f3931b;
             color: white;
         }
+
         .start-btn {
             width: 100%;
             padding: 12px;
@@ -51,13 +143,16 @@
             cursor: pointer;
             margin-bottom: 10px;
         }
+
         .start-btn:hover {
             background: #218838;
         }
+
         .start-btn:disabled {
             background: #ccc;
             cursor: not-allowed;
         }
+
         .progress {
             margin-top: 20px;
             padding: 10px;
@@ -66,9 +161,11 @@
             border-left: 4px solid #f3931b;
             display: none;
         }
+
         .progress.show {
             display: block;
         }
+
         .log {
             height: 150px;
             overflow-y: auto;
@@ -80,27 +177,37 @@
             line-height: 1.4;
             margin-top: 10px;
         }
+
         .download-btn {
             width: 100%;
-            padding: 10px;
-            background: #007bff;
+            padding: 12px;
+            background: #28a745;
             color: white;
             border: none;
             border-radius: 5px;
+            font-size: 16px;
             cursor: pointer;
-            margin-top: 10px;
+            margin-bottom: 10px;
         }
+
         .download-btn:hover {
-            background: #0056b3;
+            background: #218838;
         }
     </style>
 </head>
+
 <body>
-    <div class="header">
-        <h2>BinusMaya PPT Downloader</h2>
+    <div class="tabs" style="margin-bottom: 12px; display:flex; gap:8px;">
+        <button id="tabExtract" class="tab-btn selected" style="flex:1;">Ekstraksi</button>
+        <button id="tabDownload" class="tab-btn" style="flex:1;">Download</button>
     </div>
-    
-    <div class="semester-selection">
+    <div class="header">
+        <h2 style="margin-bottom: 5px;">BinusMaya PPT Downloader</h2>
+        <div style="font-size:12px; color:#555; margin-top: 0px; padding-top: 0px;">Ekstrak sesi & download materi
+            (otomatis)</div>
+    </div>
+
+    <div class="semester-selection" id="extractPane">
         <div class="semester-grid">
             <button class="semester-btn" data-semester="1">Semester 1</button>
             <button class="semester-btn" data-semester="2">Semester 2</button>
@@ -110,8 +217,36 @@
         </div>
     </div>
 
+    <!-- Download pane -->
+    <div id="downloadPane" style="display:none; margin-bottom:0px;">
+        <label for="jsonFile" style="font-weight:600;">Upload JSON hasil ekstraksi</label>
+        <div class="file-row">
+            <input type="file" id="jsonFile" accept="application/json" />
+            <div id="jsonInfo" style="display:none; font-size:13px;"></div>
+            <div id="uploadedFilename" style="display:none;"></div>
+        </div>
+        <div style="display:flex; gap:8px; margin-top:8px;">
+            <button id="startDownload" class="download-btn" style="display:none; flex:1;">Mulai Download PPT</button>
+            <button id="stopDownload" class="download-btn" style="display:none; flex:1; background:#dc3545;">Stop
+                Download</button>
+        </div>
+
+        <!-- Match extraction progress style for download status -->
+        <div id="downloadProgress" class="progress" style="display:none; margin-top:8px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                <div style="display:flex; gap:8px; align-items:center;"><strong>Progress:</strong> <span
+                        id="downloadProgressText">Menunggu...</span></div>
+                <div id="downloadSummary"
+                    style="font-size:12px; color:#333; background:#fff; padding:6px 8px; border-radius:12px; border:1px solid #eee;">
+                    Downloaded: 0 | Skipped: 0</div>
+            </div>
+            <div id="downloadLog" class="log" style="height:120px; margin-top:8px;"></div>
+        </div>
+    </div>
+
     <button id="startProcess" class="start-btn" disabled>Mulai Ekstraksi</button>
-    <button id="stopProcess" class="start-btn" style="background: #dc3545; margin-top: 8px; display: none;">Stop</button>
+    <button id="stopProcess" class="start-btn"
+        style="background: #dc3545; margin-top: 8px; display: none;">Stop</button>
     <button id="downloadJson" class="download-btn" style="display: none;">Download JSON Data</button>
 
     <div id="progress" class="progress">
@@ -121,4 +256,5 @@
 
     <script src="popup.js"></script>
 </body>
+
 </html>
