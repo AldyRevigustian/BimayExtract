@@ -38,14 +38,14 @@ class BinusMayaExtractor {
                 if (document.readyState === 'complete') {
                     resolve();
                 } else {
-                    setTimeout(checkLoad, 100);
+                    setTimeout(checkLoad, 50);
                 }
             };
             checkLoad();
         });
     }
 
-    async waitForElement(selector, timeout = 10000) {
+    async waitForElement(selector, timeout = 6000) {
         return new Promise((resolve, reject) => {
             const startTime = Date.now();
             
@@ -56,7 +56,7 @@ class BinusMayaExtractor {
                 } else if (Date.now() - startTime > timeout) {
                     reject(new Error(`Element ${selector} not found within ${timeout}ms`));
                 } else {
-                    setTimeout(checkElement, 100);
+                    setTimeout(checkElement, 50);
                 }
             };
             checkElement();
@@ -106,7 +106,7 @@ class BinusMayaExtractor {
         });
 
         await this.navigateToUrl(courseUrl);
-        await this.delay(2000);
+        await this.delay(1000);
 
         const sessions = [];
         
@@ -151,9 +151,9 @@ class BinusMayaExtractor {
 
         try {
             await this.navigateToUrl(baseUrl);
-            await this.delay(3000);
+            await this.delay(1500);
 
-            await this.waitForElement('.C--tabs.type-3 .tab-item-link', 5000);
+            await this.waitForElement('.C--tabs.type-3 .tab-item-link', 4000);
             
             const tabElements = document.querySelectorAll('.C--tabs.type-3 .tab-item-link');
             const availableTabs = [];
@@ -194,7 +194,7 @@ class BinusMayaExtractor {
             
             if (targetTab) {
                 targetTab.click();
-                await this.delay(2000);
+                await this.delay(1000);
                 
                 this.sendMessage('updateProgress', {
                     message: `Berhasil switch ke tab ${tabName}`,
@@ -229,9 +229,9 @@ class BinusMayaExtractor {
 
         try {
             await this.navigateToUrl(url);
-            await this.delay(3000);
+            await this.delay(1500);
 
-            await this.waitForElement('.C--CardClass', 5000);
+            await this.waitForElement('.C--CardClass', 4000);
             
             const courses = this.extractCoursesFromCurrentPage();
             
@@ -305,7 +305,7 @@ class BinusMayaExtractor {
                         course.sessions = sessions;
                         course.totalSessions = sessions.length;
                         
-                        await this.delay(1000); // Delay between courses
+                        await this.delay(600); // Delay between courses
                     } catch (error) {
                         this.sendMessage('updateProgress', {
                             message: `Error memproses course ${course.name}: ${error.message}`,
@@ -352,7 +352,7 @@ window.__binus_extractCoursesByTab = async (semester, tabType) => {
 
 window.__binus_readAvailableTabs = () => {
     try {
-        return extractor.waitForElement('.C--tabs.type-3 .tab-item-link', 8000)
+        return extractor.waitForElement('.C--tabs.type-3 .tab-item-link', 5000)
             .then(() => {
                 const tabElements = document.querySelectorAll('.C--tabs.type-3 .tab-item-link');
                 const availableTabs = [];
@@ -373,7 +373,7 @@ window.__binus_clickTabAndExtractCourses = async (tabType) => {
         const clicked = await extractor.clickTab(tabType);
         if (!clicked) return [];
         try {
-            await extractor.waitForElement('.C--CardClass', 8000);
+            await extractor.waitForElement('.C--CardClass', 5000);
         } catch (e) {
         }
         return extractor.extractCoursesFromCurrentPage();
