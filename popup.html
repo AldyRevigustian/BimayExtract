@@ -54,14 +54,12 @@
             box-shadow: 0 4px 12px rgba(243, 147, 27, 0.18);
         }
 
-        /* Inactive tab visual: orange border and text to match semester buttons */
         .tab-btn:not(.selected) {
             border-color: #f3931b;
             color: #f3931b;
             background: white;
         }
 
-        /* download pane controls */
         .file-row {
             display: flex;
             flex-direction: column;
@@ -217,7 +215,6 @@
         </div>
     </div>
 
-    <!-- Download pane -->
     <div id="downloadPane" style="display:none; margin-bottom:0px;">
         <label for="jsonFile" style="font-weight:600;">Upload JSON hasil ekstraksi</label>
         <div class="file-row">
@@ -231,7 +228,6 @@
                 Download</button>
         </div>
 
-        <!-- Match extraction progress style for download status -->
         <div id="downloadProgress" class="progress" style="display:none; margin-top:8px;">
             <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
                 <div style="display:flex; gap:8px; align-items:center;"><strong>Progress:</strong> <span

@@ -9,10 +9,12 @@
     "downloads",
     "contextMenus",
     "scripting",
-    "tabs"
+    "tabs",
+    "webRequest"
   ],
   "host_permissions": [
-    "https://lms.binus.ac.id/*"
+    "https://lms.binus.ac.id/*",
+    "https://apim-bm7-prod-web.azure-api.net/*"
   ],
   "background": {
     "service_worker": "background.js"

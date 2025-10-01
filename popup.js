@@ -2,7 +2,6 @@ let selectedSemester = null;
 let extractedData = null;
 
 document.addEventListener('DOMContentLoaded', function() {
-    // Tab buttons
     const tabExtract = document.getElementById('tabExtract');
     const tabDownload = document.getElementById('tabDownload');
     const extractPane = document.getElementById('extractPane');
@@ -15,7 +14,6 @@ document.addEventListener('DOMContentLoaded', function() {
     const downloadLog = document.getElementById('downloadLog');
     const downloadSummary = document.getElementById('downloadSummary');
 
-    // Counters for summary
     let downloadedCount = 0;
     let skippedCount = 0;
 
@@ -24,11 +22,8 @@ document.addEventListener('DOMContentLoaded', function() {
         downloadPane.style.display = 'none';
         tabExtract.classList.add('selected');
         tabDownload.classList.remove('selected');
-        // restore extraction controls
         try {
-            // show extraction start/stop controls
             startBtn.style.display = 'block';
-            // stopBtn visibility managed by running state elsewhere; ensure it's hidden by default here
             stopBtn.style.display = 'none';
         } catch (e) {}
     }
@@ -38,8 +33,7 @@ document.addEventListener('DOMContentLoaded', function() {
         downloadPane.style.display = '';
         tabExtract.classList.remove('selected');
         tabDownload.classList.add('selected');
-        // hide extraction controls when in download tab
-        try {
+        try{
             startBtn.style.display = 'none';
             stopBtn.style.display = 'none';
         } catch (e) {}
@@ -48,7 +42,6 @@ document.addEventListener('DOMContentLoaded', function() {
     tabExtract.addEventListener('click', showExtractTab);
     tabDownload.addEventListener('click', showDownloadTab);
 
-    // Helpers for download tab
     function addDownloadLog(msg) {
         const downloadProgressEl = document.getElementById('downloadProgress');
         const downloadProgressText = document.getElementById('downloadProgressText');
@@ -58,7 +51,6 @@ document.addEventListener('DOMContentLoaded', function() {
         downloadLog.scrollTop = downloadLog.scrollHeight;
         downloadProgressText.textContent = msg;
     }
-    // Semester selection
     const semesterBtns = document.querySelectorAll('.semester-btn');
     const startBtn = document.getElementById('startProcess');
     const stopBtn = document.getElementById('stopProcess');
@@ -67,13 +59,11 @@ document.addEventListener('DOMContentLoaded', function() {
     const progressText = document.getElementById('progressText');
     const progressLog = document.getElementById('progressLog');
 
-    // Handle semester selection
     semesterBtns.forEach(btn => {
         btn.addEventListener('click', function() {
             semesterBtns.forEach(b => b.classList.remove('selected'));
             this.classList.add('selected');
             selectedSemester = this.dataset.semester;
-            // Only enable/show Start when not currently running (Stop not visible)
             if (stopBtn.style.display !== 'block') {
                 startBtn.style.display = 'block';
                 startBtn.disabled = false;
@@ -81,7 +71,6 @@ document.addEventListener('DOMContentLoaded', function() {
         });
     });
 
-    // Query background for current extraction status so popup can reflect running state
     (async () => {
         try {
             const status = await new Promise(resolve => {
@@ -92,10 +81,8 @@ document.addEventListener('DOMContentLoaded', function() {
                 startBtn.style.display = 'none';
                 stopBtn.style.display = 'block';
                 stopBtn.disabled = false;
-                // reflect semester if provided
                 if (status.semester) {
                     selectedSemester = status.semester;
-                    // highlight corresponding button if exists
                     const btn = document.querySelector(`.semester-btn[data-semester="${status.semester}"]`);
                     if (btn) {
                         semesterBtns.forEach(b => b.classList.remove('selected'));
@@ -106,11 +93,9 @@ document.addEventListener('DOMContentLoaded', function() {
                 progressText.textContent = 'Ekstraksi sedang berjalan...';
             }
         } catch (e) {
-            // ignore
         }
     })();
 
-    // Global message listener so popup updates even if opened mid-run
     const globalMessageListener = function(message) {
         if (message.action === 'updateProgress') {
             progressText.textContent = message.status;
@@ -143,17 +128,13 @@ document.addEventListener('DOMContentLoaded', function() {
             stopBtn.disabled = false;
             startBtn.style.display = 'block';
             startBtn.disabled = !selectedSemester;
-            // also hide download progress if visible
             const dlProg = document.getElementById('downloadProgress');
             if (dlProg) dlProg.style.display = 'none';
         }
 
-        // Download-specific messages
         if (message.action === 'downloadProgress' || message.action === 'downloaded' || message.action === 'downloadError') {
             const text = message.message || message.status || '';
-            // compact log: only keep last 100 entries
             addDownloadLog(text);
-            // Update summary counters
             if (message.action === 'downloaded') {
                 downloadedCount += 1;
             } else if (message.action === 'downloadProgress' && /melewati download|tidak ada download terdeteksi/i.test(text)) {
@@ -164,8 +145,7 @@ document.addEventListener('DOMContentLoaded', function() {
 
         if (message.action === 'downloadComplete') {
             addDownloadLog(message.message || 'Download selesai');
-            // reset download UI: hide Stop, show Start
-            try {
+            try{
                 stopDownloadBtn.style.display = 'none';
                 startDownloadBtn.style.display = '';
                 startDownloadBtn.disabled = false;
@@ -176,7 +156,6 @@ document.addEventListener('DOMContentLoaded', function() {
 
     chrome.runtime.onMessage.addListener(globalMessageListener);
 
-    // File input handling for download tab
     jsonFileInput.addEventListener('change', function(ev) {
         const file = ev.target.files && ev.target.files[0];
         if (!file) return;
@@ -184,7 +163,6 @@ document.addEventListener('DOMContentLoaded', function() {
         reader.onload = function(e) {
             try {
                 const obj = JSON.parse(e.target.result);
-                // basic validation
                 if (!obj || !obj.semester || !obj.coursesByTab) throw new Error('Format JSON tidak sesuai');
                 jsonInfo.style.display = '';
                 jsonInfo.textContent = `Semester: ${obj.semester} — Tabs: ${Object.keys(obj.coursesByTab).length}`;
@@ -194,7 +172,6 @@ document.addEventListener('DOMContentLoaded', function() {
                 }
                 startDownloadBtn.style.display = '';
                 startDownloadBtn.disabled = false;
-                // keep parsed object in memory on the input element
                 jsonFileInput._parsed = obj;
                 addDownloadLog('JSON divalidasi dan siap untuk download');
             } catch (err) {
@@ -208,7 +185,6 @@ document.addEventListener('DOMContentLoaded', function() {
         reader.readAsText(file);
     });
 
-    // Start Download button
     startDownloadBtn.addEventListener('click', async function() {
         const parsed = jsonFileInput._parsed;
         if (!parsed) return addDownloadLog('Tidak ada JSON yang valid');
@@ -217,25 +193,21 @@ document.addEventListener('DOMContentLoaded', function() {
         try {
             const res = chrome.runtime.sendMessage({ action: 'startDownloadFromJson', data: parsed });
             if (res && typeof res.then === 'function') res.catch(() => {});
-            // show Stop and hide Start while downloading
             stopDownloadBtn.style.display = '';
             stopDownloadBtn.disabled = false;
             startDownloadBtn.style.display = 'none';
-            // reset counters
             downloadedCount = 0; skippedCount = 0; downloadSummary.textContent = `Downloaded: 0 | Skipped: 0`;
         } catch (e) {
             addDownloadLog('Gagal mengirim permintaan ke background');
         }
     });
 
-    // Stop Download button
     stopDownloadBtn.addEventListener('click', function() {
         try {
             const res = chrome.runtime.sendMessage({ action: 'stopExtraction' });
             if (res && typeof res.then === 'function') res.catch(() => {});
             addDownloadLog('Stop download requested');
             stopDownloadBtn.disabled = true;
-            // show Start again
             startDownloadBtn.style.display = '';
             startDownloadBtn.disabled = false;
             if (uploadedFilename) uploadedFilename.style.display = 'none';
@@ -244,7 +216,6 @@ document.addEventListener('DOMContentLoaded', function() {
         }
     });
 
-    // Start extraction process
     startBtn.addEventListener('click', async function() {
         if (!selectedSemester) return;
         
@@ -252,49 +223,40 @@ document.addEventListener('DOMContentLoaded', function() {
         progress.classList.add('show');
         progressText.textContent = 'Memulai ekstraksi...';
         progressLog.innerHTML = '';
-        // Hide previous download button and clear previously extracted data
         downloadBtn.style.display = 'none';
         extractedData = null;
 
         try {
-            // Get active tab
             const [tab] = await chrome.tabs.query({active: true, currentWindow: true});
             
-            // Check if we're on BinusMaya
             if (!tab.url.includes('lms.binus.ac.id')) {
                 addLog('Error: Pastikan Anda berada di halaman LMS BinusMaya', 'error');
                 return;
             }
 
-            // Replace Start with Stop while running
             startBtn.style.display = 'none';
             stopBtn.style.display = 'block';
             stopBtn.disabled = false;
 
-            // Start the extraction process via background orchestration
             await startExtraction(tab.id, selectedSemester);
             
         } catch (error) {
             addLog(`Error: ${error.message}`, 'error');
         } finally {
-            // leave UI state to message handlers (they will hide stop button on complete/stop)
         }
     });
 
-    // Stop extraction when user clicks Stop
     stopBtn.addEventListener('click', function() {
         try {
             const res = chrome.runtime.sendMessage({ action: 'stopExtraction' });
             if (res && typeof res.then === 'function') res.catch(() => {});
             addLog('Permintaan penghentian terkirim', 'info');
-            // Disable stop button to avoid duplicate clicks
             stopBtn.disabled = true;
         } catch (e) {
             addLog('Gagal mengirim stop request', 'error');
         }
     });
 
-    // Download JSON
     downloadBtn.addEventListener('click', function() {
         if (extractedData) {
             downloadJsonFile(extractedData);
@@ -314,10 +276,8 @@ document.addEventListener('DOMContentLoaded', function() {
         downloadProgressEl.style.display = 'block';
         const ts = new Date().toLocaleTimeString();
         downloadLog.innerHTML += `<div>[${ts}] ${msg}</div>`;
-        // trim to last 100 lines
         const lines = downloadLog.children;
         if (lines.length > 100) {
-            // remove oldest entries
             while (downloadLog.children.length > 100) downloadLog.removeChild(downloadLog.firstChild);
         }
         downloadLog.scrollTop = downloadLog.scrollHeight;
@@ -327,7 +287,6 @@ document.addEventListener('DOMContentLoaded', function() {
     async function startExtraction(tabId, semester) {
         addLog(`Memulai ekstraksi untuk Semester ${semester}`);
         
-        // Send request to background to orchestrate extraction
         const response = await chrome.runtime.sendMessage({
             action: 'startExtractionFromPopup',
             tabId: tabId,
@@ -337,8 +296,7 @@ document.addEventListener('DOMContentLoaded', function() {
         if (response && response.success) {
             addLog('Ekstraksi berhasil dimulai', 'success');
             
-            // message listener is registered globally on popup load
-        } else {
+        } else{
             addLog('Gagal memulai ekstraksi', 'error');
         }
     }

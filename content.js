@@ -1,5 +1,3 @@
-// BinusMaya PPT Downloader - Content Script
-
 class BinusMayaExtractor {
     constructor() {
         this.semesterUrls = {
@@ -11,7 +9,7 @@ class BinusMayaExtractor {
             6: 'https://lms.binus.ac.id/lms/course/2520'
         };
         
-        this.tabTypes = []; // Will be detected dynamically
+        this.tabTypes = [];
         this.extractedData = {
             semester: null,
             timestamp: new Date().toISOString(),
@@ -25,7 +23,6 @@ class BinusMayaExtractor {
             const res = chrome.runtime.sendMessage({ action, ...data });
             if (res && typeof res.then === 'function') res.catch(() => {});
         } catch (e) {
-            // ignore when no receiver
         }
     }
 
@@ -37,7 +34,6 @@ class BinusMayaExtractor {
         return new Promise((resolve) => {
             window.location.href = url;
             
-            // Wait for page to load
             const checkLoad = () => {
                 if (document.readyState === 'complete') {
                     resolve();
@@ -76,7 +72,6 @@ class BinusMayaExtractor {
             const title = element.textContent.trim();
             
             if (href && title) {
-                // Extract course ID from href
                 const match = href.match(/\/lms\/course\/([^\/]+)\/session/);
                 if (match) {
                     // Check course-type inside the same card to filter out placeholders that only contain '-'
@@ -110,14 +105,12 @@ class BinusMayaExtractor {
             message: `Membuka halaman course: ${courseUrl}`
         });
 
-        // Navigate to course page
         await this.navigateToUrl(courseUrl);
         await this.delay(2000);
 
         const sessions = [];
         
         try {
-            // Wait for session tabs to load
             await this.waitForElement('.C--tabs.type-4 .tab-item a[id^="tab-link-"]', 5000);
             
             const sessionElements = document.querySelectorAll('.C--tabs.type-4 .tab-item a[id^="tab-link-"]');
@@ -160,7 +153,6 @@ class BinusMayaExtractor {
             await this.navigateToUrl(baseUrl);
             await this.delay(3000);
 
-            // Wait for tabs to load
             await this.waitForElement('.C--tabs.type-3 .tab-item-link', 5000);
             
             const tabElements = document.querySelectorAll('.C--tabs.type-3 .tab-item-link');
@@ -191,7 +183,6 @@ class BinusMayaExtractor {
 
     async clickTab(tabName) {
         try {
-            // Find and click the tab
             const tabElements = document.querySelectorAll('.C--tabs.type-3 .tab-item-link');
             let targetTab = null;
             
@@ -202,9 +193,8 @@ class BinusMayaExtractor {
             });
             
             if (targetTab) {
-                // Click the tab
                 targetTab.click();
-                await this.delay(2000); // Wait for content to load
+                await this.delay(2000);
                 
                 this.sendMessage('updateProgress', {
                     message: `Berhasil switch ke tab ${tabName}`,
@@ -241,7 +231,6 @@ class BinusMayaExtractor {
             await this.navigateToUrl(url);
             await this.delay(3000);
 
-            // Wait for course cards to load
             await this.waitForElement('.C--CardClass', 5000);
             
             const courses = this.extractCoursesFromCurrentPage();
@@ -251,10 +240,9 @@ class BinusMayaExtractor {
                 type: 'success'
             });
             
-            // Add tab type to each course
             courses.forEach(course => {
                 course.tabType = tabType;
-                course.sessions = []; // Initialize empty sessions array
+                course.sessions = [];
             });
             
             return courses;
@@ -277,7 +265,6 @@ class BinusMayaExtractor {
         });
 
         try {
-            // First, detect available tabs dynamically
             const availableTabs = await this.detectAvailableTabs(semester);
             if (availableTabs.length === 0) {
                 throw new Error('Tidak ada tab yang ditemukan');
@@ -286,7 +273,6 @@ class BinusMayaExtractor {
             this.tabTypes = availableTabs;
             this.extractedData.tabTypes = availableTabs;
 
-            // Extract courses from all detected tabs
             for (const tabType of this.tabTypes) {
                 const tabCourses = await this.extractCoursesByTab(semester, tabType);
                 
@@ -294,10 +280,9 @@ class BinusMayaExtractor {
                     this.extractedData.coursesByTab[tabType] = tabCourses;
                 }
                 
-                await this.delay(1000); // Delay between tabs
+                await this.delay(1000);
             }
 
-            // Extract sessions for each course in each tab
             for (const tabType of this.extractedData.tabTypes) {
                 const courses = this.extractedData.coursesByTab[tabType];
                 if (!courses) continue;
@@ -340,7 +325,6 @@ class BinusMayaExtractor {
                     .reduce((sum, course) => sum + (course.sessions?.length || 0), 0)
             };
 
-            // Complete extraction
             this.sendMessage('extractionComplete', {
                 data: this.extractedData
             });
@@ -353,11 +337,9 @@ class BinusMayaExtractor {
     }
 }
 
-// Initialize extractor and expose instance for scripted calls
 const extractor = new BinusMayaExtractor();
 window.BinusMayaExtractorInstance = extractor;
 
-// Expose safe wrappers for scripting.executeScript to call
 window.__binus_detectAvailableTabs = async (semester) => {
     extractor.extractedData.semester = parseInt(semester) || extractor.extractedData.semester;
     return await extractor.detectAvailableTabs(extractor.extractedData.semester);
@@ -368,10 +350,8 @@ window.__binus_extractCoursesByTab = async (semester, tabType) => {
     return await extractor.extractCoursesByTab(extractor.extractedData.semester, tabType);
 };
 
-// Read available tabs from the current page without navigating
 window.__binus_readAvailableTabs = () => {
     try {
-        // Wait for tabs to be present (handles dynamic loading)
         return extractor.waitForElement('.C--tabs.type-3 .tab-item-link', 8000)
             .then(() => {
                 const tabElements = document.querySelectorAll('.C--tabs.type-3 .tab-item-link');
@@ -388,16 +368,13 @@ window.__binus_readAvailableTabs = () => {
     }
 };
 
-// Click a tab on the current page and extract courses without performing navigation
 window.__binus_clickTabAndExtractCourses = async (tabType) => {
     try {
         const clicked = await extractor.clickTab(tabType);
         if (!clicked) return [];
-        // After clicking, wait for course cards to load then extract
         try {
             await extractor.waitForElement('.C--CardClass', 8000);
         } catch (e) {
-            // continue and attempt extraction even if wait fails
         }
         return extractor.extractCoursesFromCurrentPage();
     } catch (err) {
@@ -405,10 +382,8 @@ window.__binus_clickTabAndExtractCourses = async (tabType) => {
     }
 };
 
-// Read session entries from the current course page DOM (no navigation)
 window.__binus_readSessionsFromPage = async () => {
     try {
-        // Wait for session tabs to be present (handles dynamic loading)
         await extractor.waitForElement('.C--tabs.type-4 .tab-item a[id^="tab-link-"]', 5000).catch(() => null);
 
         const sessionElements = document.querySelectorAll('.C--tabs.type-4 .tab-item a[id^="tab-link-"]');
@@ -418,7 +393,6 @@ window.__binus_readSessionsFromPage = async () => {
             const id = element.id ? element.id.replace('tab-link-', '') : '';
             const name = (element.querySelector('span') && element.querySelector('span').textContent.trim()) || element.textContent.trim();
 
-            // Try to infer course id from current URL
             const match = window.location.pathname.match(/\/lms\/course\/([^\/]+)/);
             const courseId = match ? match[1] : '';
 
@@ -437,7 +411,6 @@ window.__binus_readSessionsFromPage = async () => {
 
 console.log('BinusMaya PPT Downloader - Content script loaded');
 
-// Expose functions to apply/clear session zoom on demand. Background will call these
 window.__binus_applySessionZoom = (percent = '25%') => {
     try {
         document.body.style.zoom = percent;
@@ -456,7 +429,6 @@ window.__binus_clearSessionZoom = () => {
     }
 };
 
-// Scan current session page for resource items and identify PPTs
 window.__binus_listSessionResources = () => {
     try {
         const items = [];
@@ -464,10 +436,8 @@ window.__binus_listSessionResources = () => {
         nodes.forEach(node => {
             try {
                 const draggableId = node.getAttribute('data-rbd-draggable-id') || '';
-                // find title text inside resource item
                 const titleEl = node.querySelector('.resource-item .d-flex.pointer') || node.querySelector('.resource-item') || node;
                 const titleText = titleEl ? (titleEl.textContent || '').trim() : '';
-                // detect PPT by presence of descendant g#icn-article
                 const isPpt = !!node.querySelector('g#icn-article');
                 items.push({ id: draggableId, title: titleText, isPpt });
             } catch (e) {}
@@ -478,16 +448,12 @@ window.__binus_listSessionResources = () => {
     }
 };
 
-// Click a resource element by resource draggable id or by download_resource_{id} id
 window.__binus_clickResource = (resourceId) => {
     try {
-        // try id prefixed
         let el = document.getElementById(`download_resource_${resourceId}`);
         if (!el) {
-            // fallback: find li with data-rbd-draggable-id
             el = document.querySelector(`li.activity-item-lms[data-rbd-draggable-id="${resourceId}"]`);
             if (el) {
-                // try to find a clickable child
                 const btn = el.querySelector('.pointer, .resource-item, [id^="download_resource_"]') || el;
                 btn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
                 return true;
@@ -502,12 +468,18 @@ window.__binus_clickResource = (resourceId) => {
     }
 };
 
-// Relay messages posted from page context (interceptor) back to the extension
 window.addEventListener('message', (ev) => {
     try {
         if (!ev.data || ev.source !== window) return;
         if (ev.data && ev.data.__binus_intercept) {
-            // forward to extension
+            try{
+                const payload = ev.data.payload;
+                const msg = { action: 'interceptedResource', payload };
+                const res = chrome.runtime.sendMessage(msg);
+                if (res && typeof res.then === 'function') res.catch(() => {});
+            } catch (e) {}
+        }
+        if (ev.data && ev.data.__binus_blob) {
             try {
                 const payload = ev.data.payload;
                 const msg = { action: 'interceptedResource', payload };
