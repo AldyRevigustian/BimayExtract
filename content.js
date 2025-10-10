@@ -74,7 +74,6 @@ class BinusMayaExtractor {
             if (href && title) {
                 const match = href.match(/\/lms\/course\/([^\/]+)\/session/);
                 if (match) {
-                    // Check course-type inside the same card to filter out placeholders that only contain '-'
                     let card = element.closest('.card__body') || element.closest('.C--CardClass') || element.parentElement;
                     let firstTypeText = '';
                     try {
@@ -305,7 +304,7 @@ class BinusMayaExtractor {
                         course.sessions = sessions;
                         course.totalSessions = sessions.length;
                         
-                        await this.delay(600); // Delay between courses
+                        await this.delay(600);
                     } catch (error) {
                         this.sendMessage('updateProgress', {
                             message: `Error memproses course ${course.name}: ${error.message}`,
@@ -315,7 +314,6 @@ class BinusMayaExtractor {
                 }
             }
 
-            // Add summary statistics
             this.extractedData.summary = {
                 totalTabs: this.extractedData.tabTypes.length,
                 totalCourses: Object.values(this.extractedData.coursesByTab)

@@ -16,6 +16,88 @@ document.addEventListener('DOMContentLoaded', function() {
 
     let downloadedCount = 0;
     let skippedCount = 0;
+    let syncInterval = null;
+    
+    async function syncDownloadState() {
+        try {
+            const stateResponse = await new Promise(resolve => {
+                chrome.runtime.sendMessage({ action: 'queryDownloadState' }, (resp) => resolve(resp));
+            });
+            
+            if (stateResponse && stateResponse.state) {
+                const state = stateResponse.state;
+                
+                if (state.isDownloading) {
+                    
+                    downloadedCount = state.totalDownloaded || 0;
+                    skippedCount = state.totalSkipped || 0;
+                    downloadSummary.textContent = `Downloaded: ${downloadedCount} | Skipped: ${skippedCount}`;
+                    
+                    
+                    const downloadProgressText = document.getElementById('downloadProgressText');
+                    if (state.progress) {
+                        downloadProgressText.textContent = state.progress;
+                    }
+                }
+            }
+        } catch (e) {
+            
+        }
+    }
+    
+    
+    (async () => {
+        try {
+            const stateResponse = await new Promise(resolve => {
+                chrome.runtime.sendMessage({ action: 'queryDownloadState' }, (resp) => resolve(resp));
+            });
+            
+            if (stateResponse && stateResponse.state && stateResponse.state.isDownloading) {
+                const state = stateResponse.state;
+                
+                
+                showDownloadTab();
+                
+                
+                downloadedCount = state.totalDownloaded || 0;
+                skippedCount = state.totalSkipped || 0;
+                downloadSummary.textContent = `Downloaded: ${downloadedCount} | Skipped: ${skippedCount}`;
+                
+                
+                if (state.logs && state.logs.length > 0) {
+                    downloadLog.innerHTML = state.logs.map(log => `<div>${log}</div>`).join('');
+                    downloadLog.scrollTop = downloadLog.scrollHeight;
+                }
+                
+                
+                const downloadProgressEl = document.getElementById('downloadProgress');
+                const downloadProgressText = document.getElementById('downloadProgressText');
+                downloadProgressEl.style.display = 'block';
+                downloadProgressText.textContent = state.progress || 'Download sedang berjalan...';
+                
+                
+                stopDownloadBtn.style.display = '';
+                stopDownloadBtn.disabled = false;
+                startDownloadBtn.style.display = 'none';
+                
+                
+                
+                
+                if (!syncInterval) {
+                    syncInterval = setInterval(syncDownloadState, 2000);
+                }
+            }
+        } catch (e) {
+            console.error('Failed to restore download state:', e);
+        }
+    })();
+    
+    
+    window.addEventListener('beforeunload', () => {
+        if (syncInterval) {
+            clearInterval(syncInterval);
+        }
+    });
 
     function showExtractTab() {
         extractPane.style.display = '';
@@ -77,7 +159,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 chrome.runtime.sendMessage({ action: 'queryExtractionStatus' }, (resp) => resolve(resp));
             });
             if (status && status.running) {
-                // show Stop and hide Start
+                
                 startBtn.style.display = 'none';
                 stopBtn.style.display = 'block';
                 stopBtn.disabled = false;
@@ -111,14 +193,20 @@ document.addEventListener('DOMContentLoaded', function() {
             stopBtn.disabled = false;
             startBtn.style.display = 'block';
             startBtn.disabled = !selectedSemester;
+            
+            
+            
         }
 
         if (message.action === 'extractionError') {
             addLog(`Error: ${message.error}`, 'error');
+            progressText.textContent = 'Error terjadi';
             stopBtn.style.display = 'none';
             stopBtn.disabled = false;
             startBtn.style.display = 'block';
             startBtn.disabled = !selectedSemester;
+            
+            
         }
 
         if (message.action === 'extractionStopped') {
@@ -128,6 +216,10 @@ document.addEventListener('DOMContentLoaded', function() {
             stopBtn.disabled = false;
             startBtn.style.display = 'block';
             startBtn.disabled = !selectedSemester;
+            
+            
+            progress.classList.remove('show');
+            
             const dlProg = document.getElementById('downloadProgress');
             if (dlProg) dlProg.style.display = 'none';
         }
@@ -137,19 +229,55 @@ document.addEventListener('DOMContentLoaded', function() {
             addDownloadLog(text);
             if (message.action === 'downloaded') {
                 downloadedCount += 1;
-            } else if (message.action === 'downloadProgress' && /melewati download|tidak ada download terdeteksi/i.test(text)) {
+            } else if (message.action === 'downloadProgress' && /melewati download|tidak ada download terdeteksi|skipped/i.test(text)) {
                 skippedCount += 1;
             }
             downloadSummary.textContent = `Downloaded: ${downloadedCount} | Skipped: ${skippedCount}`;
         }
+        
+        if (message.action === 'downloadStopped') {
+            addDownloadLog(message.message || 'Download dihentikan');
+            try{
+                stopDownloadBtn.style.display = 'none';
+                startDownloadBtn.style.display = '';
+                startDownloadBtn.disabled = false;
+                
+                
+                if (syncInterval) {
+                    clearInterval(syncInterval);
+                    syncInterval = null;
+                }
+                
+                
+                const downloadProgressEl = document.getElementById('downloadProgress');
+                if (downloadProgressEl) {
+                    downloadProgressEl.style.display = 'none';
+                }
+            } catch (e) {}
+        }
 
         if (message.action === 'downloadComplete') {
-            addDownloadLog(message.message || 'Download selesai');
+            addDownloadLog(message.message || '✅ Download selesai!');
+            addDownloadLog(`Total: ${downloadedCount} downloaded, ${skippedCount} skipped`);
             try{
                 stopDownloadBtn.style.display = 'none';
                 startDownloadBtn.style.display = '';
                 startDownloadBtn.disabled = false;
                 if (uploadedFilename) uploadedFilename.style.display = 'none';
+                
+                
+                if (syncInterval) {
+                    clearInterval(syncInterval);
+                    syncInterval = null;
+                }
+                
+                
+                const downloadProgressEl = document.getElementById('downloadProgress');
+                const downloadProgressText = document.getElementById('downloadProgressText');
+                if (downloadProgressEl && downloadProgressText) {
+                    downloadProgressEl.style.display = 'block';
+                    downloadProgressText.textContent = '✅ Download selesai!';
+                }
             } catch (e) {}
         }
     };
@@ -197,6 +325,11 @@ document.addEventListener('DOMContentLoaded', function() {
             stopDownloadBtn.disabled = false;
             startDownloadBtn.style.display = 'none';
             downloadedCount = 0; skippedCount = 0; downloadSummary.textContent = `Downloaded: 0 | Skipped: 0`;
+            
+            
+            if (!syncInterval) {
+                syncInterval = setInterval(syncDownloadState, 2000);
+            }
         } catch (e) {
             addDownloadLog('Gagal mengirim permintaan ke background');
         }
@@ -211,6 +344,12 @@ document.addEventListener('DOMContentLoaded', function() {
             startDownloadBtn.style.display = '';
             startDownloadBtn.disabled = false;
             if (uploadedFilename) uploadedFilename.style.display = 'none';
+            
+            
+            if (syncInterval) {
+                clearInterval(syncInterval);
+                syncInterval = null;
+            }
         } catch (e) {
             addDownloadLog('Gagal mengirim stop request');
         }

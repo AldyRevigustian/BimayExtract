@@ -7,6 +7,39 @@ globalThis.__bimay_isRunning = false;
 globalThis.__bimay_currentSemester = null;
 globalThis.__bimay_bearerToken = null;
 
+globalThis.__bimay_downloadState = {
+    isDownloading: false,
+    currentTab: '',
+    currentCourse: '',
+    currentSession: '',
+    totalDownloaded: 0,
+    totalSkipped: 0,
+    logs: [],
+    progress: '',
+    semester: null,
+    startTime: null
+};
+
+function updateDownloadState(updates) {
+    Object.assign(globalThis.__bimay_downloadState, updates);
+    if (updates.logs) {
+
+        if (globalThis.__bimay_downloadState.logs.length > 200) {
+            globalThis.__bimay_downloadState.logs = globalThis.__bimay_downloadState.logs.slice(-200);
+        }
+    }
+}
+
+function addDownloadLog(message) {
+    const timestamp = new Date().toLocaleTimeString();
+    const logEntry = `[${timestamp}] ${message}`;
+    globalThis.__bimay_downloadState.logs.push(logEntry);
+    if (globalThis.__bimay_downloadState.logs.length > 200) {
+        globalThis.__bimay_downloadState.logs = globalThis.__bimay_downloadState.logs.slice(-200);
+    }
+    globalThis.__bimay_downloadState.progress = message;
+}
+
 function safeBroadcast(msg) {
     try {
         const result = chrome.runtime.sendMessage(msg);
@@ -134,7 +167,18 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (message.action === "stopExtraction") {
         try {
             globalThis.__bimay_stopRequested = true;
-            safeBroadcast({ action: "extractionStopped", message: "Stop requested" });
+
+
+            if (globalThis.__bimay_isRunning) {
+                globalThis.__bimay_isRunning = false;
+                safeBroadcast({ action: "extractionStopped", message: "Ekstraksi dihentikan" });
+            }
+
+
+            if (globalThis.__bimay_downloadState.isDownloading) {
+                updateDownloadState({ isDownloading: false });
+                safeBroadcast({ action: "downloadStopped", message: "Download dibatalkan" });
+            }
         } catch (e) {
             console.warn("Failed to set stop flag", e && e.message);
         }
@@ -144,6 +188,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         sendResponse({
             running: !!globalThis.__bimay_isRunning,
             semester: globalThis.__bimay_currentSemester,
+        });
+        return true;
+    }
+
+    if (message.action === "queryDownloadState") {
+        sendResponse({
+            state: globalThis.__bimay_downloadState
         });
         return true;
     }
@@ -165,8 +216,21 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                 }
 
                 globalThis.__bimay_stopRequested = false;
-                globalThis.__bimay_isRunning = true;
-                globalThis.__bimay_currentSemester = data.semester;
+
+
+
+                updateDownloadState({
+                    isDownloading: true,
+                    currentTab: '',
+                    currentCourse: '',
+                    currentSession: '',
+                    totalDownloaded: 0,
+                    totalSkipped: 0,
+                    logs: [],
+                    progress: 'Memulai download...',
+                    semester: data.semester,
+                    startTime: new Date().toISOString()
+                });
 
                 const tabs = await chrome.tabs.query({
                     active: true,
@@ -177,15 +241,19 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                 const tabTypes = Object.keys(data.coursesByTab || {});
                 for (let tIdx = 0; tIdx < tabTypes.length; tIdx++) {
                     const tabType = tabTypes[tIdx];
+                    updateDownloadState({ currentTab: tabType });
                     const courses = data.coursesByTab[tabType] || [];
                     for (let cIdx = 0; cIdx < courses.length; cIdx++) {
                         const course = courses[cIdx];
+                        updateDownloadState({ currentCourse: course.name || course.id });
                         if (globalThis.__bimay_stopRequested) {
+                            addDownloadLog("Download dibatalkan");
+                            updateDownloadState({ isDownloading: false });
                             safeBroadcast({
                                 action: "downloadStopped",
                                 message: "Download dibatalkan",
                             });
-                            globalThis.__bimay_isRunning = false;
+
                             globalThis.__bimay_stopRequested = false;
                             return;
                         }
@@ -193,29 +261,33 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                         const sessionsArr = course.sessions || [];
                         for (let sIdx = 0; sIdx < sessionsArr.length; sIdx++) {
                             const session = sessionsArr[sIdx];
+                            updateDownloadState({ currentSession: session.name || session.id });
                             if (globalThis.__bimay_stopRequested) break;
                             try {
+                                const progressMsg = `Tab ${tabType} — Course ${cIdx + 1}/${courses.length}: ${course.name} — Session ${sIdx + 1}/${sessionsArr.length}: ${session.name}`;
+                                addDownloadLog(progressMsg);
                                 safeBroadcast({
                                     action: "downloadProgress",
-                                    message: `Tab ${tabType} — Course ${cIdx + 1}/${courses.length
-                                        }: ${course.name} — Session ${sIdx + 1}/${sessionsArr.length
-                                        }: ${session.name}`,
+                                    message: progressMsg,
                                 });
 
                                 if (!globalThis.__bimay_bearerToken) {
+                                    const tokenMsg = "Menangkap Bearer token...";
+                                    addDownloadLog(tokenMsg);
                                     safeBroadcast({
                                         action: "downloadProgress",
-                                        message: "Menangkap Bearer token...",
+                                        message: tokenMsg,
                                     });
                                     if (useTabId)
                                         await chrome.tabs.update(useTabId, { url: session.url });
                                     await new Promise((resolve) => setTimeout(resolve, 1000));
                                     const token = await captureBearerToken(useTabId);
                                     if (!token) {
+                                        const errorMsg = "Gagal menangkap Bearer token. Pastikan Anda sudah login.";
+                                        addDownloadLog(errorMsg);
                                         safeBroadcast({
                                             action: "downloadError",
-                                            message:
-                                                "Gagal menangkap Bearer token. Pastikan Anda sudah login.",
+                                            message: errorMsg,
                                         });
                                         continue;
                                     }
@@ -304,9 +376,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                                         const sessionId = session.id;
                                         const pptId = ppt.id;
 
+                                        const downloadingMsg = `Downloading: ${ppt.title || pptId}`;
+                                        addDownloadLog(downloadingMsg);
                                         safeBroadcast({
                                             action: "downloadProgress",
-                                            message: `Downloading: ${ppt.title || pptId}`,
+                                            message: downloadingMsg,
                                         });
 
                                         const apiUrl = `https://apim-bm7-prod-web.azure-api.net/func-bm7-course-prod/ClassSession/${sessionId}/Session/Resource/${pptId}`;
@@ -338,10 +412,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                                                 fileUrl.includes(".ppt") || fileName.includes(".ppt");
 
                                             if (!isPptFile) {
+                                                const skippedMsg = `Skipped (bukan PPT): ${resourceData.name || ppt.title}`;
+                                                addDownloadLog(skippedMsg);
+                                                updateDownloadState({
+                                                    totalSkipped: globalThis.__bimay_downloadState.totalSkipped + 1
+                                                });
                                                 safeBroadcast({
                                                     action: "downloadProgress",
-                                                    message: `Skipped (bukan PPT): ${resourceData.name || ppt.title
-                                                        }`,
+                                                    message: skippedMsg,
                                                 });
                                                 return { success: false, skipped: true };
                                             }
@@ -398,16 +476,22 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                                                     filename: cleanFilename,
                                                 });
 
+                                                const successMsg = `✅ Downloaded: ${fullPath}`;
+                                                addDownloadLog(successMsg);
+                                                updateDownloadState({
+                                                    totalDownloaded: globalThis.__bimay_downloadState.totalDownloaded + 1
+                                                });
                                                 safeBroadcast({
                                                     action: "downloaded",
-                                                    message: `✅ Downloaded: ${fullPath}`,
+                                                    message: successMsg,
                                                 });
                                             }
                                         } catch (apiError) {
+                                            const errorMsg = `Gagal download ${ppt.title || pptId}: ${apiError.message}`;
+                                            addDownloadLog(errorMsg);
                                             safeBroadcast({
                                                 action: "downloadError",
-                                                message: `Gagal download ${ppt.title || pptId}: ${apiError.message
-                                                    }`,
+                                                message: errorMsg,
                                             });
                                         }
 
@@ -441,7 +525,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                     }
                 }
 
-                globalThis.__bimay_isRunning = false;
+
+                updateDownloadState({ isDownloading: false });
                 try {
                     const jsonContent = JSON.stringify(data, null, 2);
                     const dataUrl =
@@ -466,26 +551,35 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                         );
                     });
 
+                    const jsonMsg = `✅ JSON file created: ${jsonFilename}`;
+                    addDownloadLog(jsonMsg);
                     safeBroadcast({
                         action: "downloadProgress",
-                        message: `✅ JSON file created: ${jsonFilename}`,
+                        message: jsonMsg,
                     });
                 } catch (jsonError) {
+                    const jsonErrorMsg = `⚠️ Failed to create JSON file: ${jsonError.message}`;
+                    addDownloadLog(jsonErrorMsg);
                     safeBroadcast({
                         action: "downloadProgress",
-                        message: `⚠️ Failed to create JSON file: ${jsonError.message}`,
+                        message: jsonErrorMsg,
                     });
                 }
 
+                const completeMsg = "Download selesai";
+                addDownloadLog(completeMsg);
                 safeBroadcast({
                     action: "downloadComplete",
-                    message: "Download selesai",
+                    message: completeMsg,
                 });
             } catch (e) {
-                globalThis.__bimay_isRunning = false;
+
+                updateDownloadState({ isDownloading: false });
+                const errorMsg = String(e && e.message);
+                addDownloadLog(errorMsg);
                 safeBroadcast({
                     action: "downloadError",
-                    message: String(e && e.message),
+                    message: errorMsg,
                 });
             }
         })();
@@ -715,7 +809,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                                                     if (document.querySelector(selector))
                                                         return resolve(true);
                                                 } catch (e) {
-                                                    // ignore
+
                                                 }
                                                 if (Date.now() - start > 5000) return resolve(false);
                                                 setTimeout(check, 200);
@@ -865,12 +959,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                 }
 
                 globalThis.__bimay_stopRequested = false;
+                globalThis.__bimay_isRunning = false;
                 safeBroadcast({
                     action: "extractionComplete",
                     data: { semester, coursesByTab: allCoursesByTab },
                 });
             } catch (err) {
                 globalThis.__bimay_stopRequested = false;
+                globalThis.__bimay_isRunning = false;
                 safeBroadcast({ action: "extractionError", error: err.message });
             }
         })();
