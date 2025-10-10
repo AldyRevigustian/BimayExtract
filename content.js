@@ -466,6 +466,140 @@ window.__binus_clickResource = (resourceId) => {
     }
 };
 
+window.__binus_findPptResources = () => {
+    try {
+        const resourceItems = document.querySelectorAll('.resource-item');
+        const pptResources = [];
+        
+        resourceItems.forEach(item => {
+            try {
+                const textSpan = item.querySelector('span[data-tip]');
+                if (textSpan) {
+                    const title = textSpan.getAttribute('data-tip') || textSpan.textContent.trim();
+                    if (title.startsWith('[PPT]')) {
+                        const parentDiv = item.querySelector('[id^="id_"]');
+                        const id = parentDiv ? parentDiv.id : item.id;
+                        pptResources.push({
+                            id: id,
+                            title: title
+                        });
+                    }
+                }
+            } catch (e) {}
+        });
+        
+        return pptResources;
+    } catch (e) {
+        return [];
+    }
+};
+
+window.__binus_clickPptResource = (resourceId) => {
+    try {
+        let element = document.getElementById(resourceId);
+        if (!element) {
+            const resourceItems = document.querySelectorAll('.resource-item');
+            resourceItems.forEach(item => {
+                const parentDiv = item.querySelector(`[id="${resourceId}"]`);
+                if (parentDiv) {
+                    element = item;
+                }
+            });
+        }
+        
+        if (element) {
+            const clickable = element.querySelector('.pointer, .d-flex.pointer') || element;
+            clickable.click();
+            return true;
+        }
+        
+        return false;
+    } catch (e) {
+        return false;
+    }
+};
+
+window.__binus_extractDownloadLink = () => {
+    try {
+        
+        let container = document.querySelector('.link-div-error');
+        if (!container) {
+            container = document.querySelector('.c-page-region');
+        }
+        
+        if (container) {
+            
+            let link = container.querySelector('a[href*=".pptx"]');
+            if (!link) {
+                link = container.querySelector('a[href*=".ppt"]');
+            }
+            if (!link) {
+                link = container.querySelector('a[href*="blob.core.windows.net"]');
+            }
+            if (!link) {
+                link = container.querySelector('a[target="blank"]');
+            }
+            if (!link) {
+                link = container.querySelector('a[href]');
+            }
+            
+            if (link) {
+                return {
+                    url: link.href,
+                    text: link.textContent.trim()
+                };
+            }
+        }
+        return null;
+    } catch (e) {
+        return null;
+    }
+};
+
+window.__binus_waitForDownloadLink = () => {
+    return new Promise((resolve) => {
+        const start = Date.now();
+        const maxWait = 3000; 
+        
+        function check() {
+            try {
+                let container = document.querySelector('.link-div-error');
+                if (!container) {
+                    container = document.querySelector('.c-page-region');
+                }
+                
+                if (container) {
+                    let link = container.querySelector('a[href*=".pptx"]');
+                    if (!link) link = container.querySelector('a[href*=".ppt"]');
+                    if (!link) link = container.querySelector('a[href*="blob.core.windows.net"]');
+                    if (!link) link = container.querySelector('a[target="blank"]');
+                    if (!link) link = container.querySelector('a[href]');
+                    
+                    if (link && link.href) {
+                        return resolve({
+                            url: link.href,
+                            text: link.textContent.trim()
+                        });
+                    }
+                }
+                
+                if (Date.now() - start > maxWait) {
+                    return resolve(null);
+                }
+                
+                setTimeout(check, 100); 
+            } catch (e) {
+                if (Date.now() - start > maxWait) {
+                    return resolve(null);
+                }
+                setTimeout(check, 100);
+            }
+        }
+        
+        check();
+    });
+};
+
 window.addEventListener('message', (ev) => {
     try {
         if (!ev.data || ev.source !== window) return;

@@ -513,6 +513,303 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                                         await new Promise((r) => setTimeout(r, 250));
                                     }
                                 }
+                                const downloadedInThisSession = session.content?.filter(c => c.filename?.match(/\.pptx?$/i)) || [];
+                                
+                                if (downloadedInThisSession.length === 0) {
+                                    const resourceMsg = `Tidak ada PPT terdownload, mencari resource [PPT]...`;
+                                    addDownloadLog(resourceMsg);
+                                    safeBroadcast({
+                                        action: "downloadProgress",
+                                        message: resourceMsg,
+                                    });
+
+                                    const pptResourceRes = await chrome.scripting.executeScript({
+                                        target: { tabId: useTabId },
+                                        func: () => {
+                                            return window.__binus_findPptResources ? window.__binus_findPptResources() : [];
+                                        },
+                                    });
+                                    const pptResourcesList = pptResourceRes && pptResourceRes[0] && pptResourceRes[0].result ? pptResourceRes[0].result : [];
+                                    
+                                    if (pptResourcesList.length > 0) {
+                                        const foundMsg = `Ditemukan ${pptResourcesList.length} resource [PPT]`;
+                                        addDownloadLog(foundMsg);
+                                        safeBroadcast({
+                                            action: "downloadProgress",
+                                            message: foundMsg,
+                                        });
+
+                                        for (const pptRes of pptResourcesList) {
+                                            if (globalThis.__bimay_stopRequested) break;
+
+                                            try {
+                                                const clickMsg = `Membuka resource: ${pptRes.title}`;
+                                                addDownloadLog(clickMsg);
+                                                safeBroadcast({
+                                                    action: "downloadProgress",
+                                                    message: clickMsg,
+                                                });
+
+                                                await chrome.scripting.executeScript({
+                                                    target: { tabId: useTabId },
+                                                    func: (resourceId) => {
+                                                        return window.__binus_clickPptResource ? window.__binus_clickPptResource(resourceId) : false;
+                                                    },
+                                                    args: [pptRes.id]
+                                                });
+                                                
+                                                await new Promise((resolve, reject) => {
+                                                    const timeout = setTimeout(
+                                                        () => reject(new Error("Timeout waiting for page load")),
+                                                        3000
+                                                    );
+                                                    const listener = (updatedTabId, changeInfo) => {
+                                                        if (updatedTabId === useTabId && changeInfo.status === "complete") {
+                                                            chrome.tabs.onUpdated.removeListener(listener);
+                                                            clearTimeout(timeout);
+                                                            resolve();
+                                                        }
+                                                    };
+                                                    chrome.tabs.onUpdated.addListener(listener);
+                                                }).catch(() => { });
+                                                
+                                                await new Promise((resolve) => setTimeout(resolve, 500));
+
+                                                const waitMsg = `Menunggu halaman dan link download...`;
+                                                addDownloadLog(waitMsg);
+                                                safeBroadcast({
+                                                    action: "downloadProgress",
+                                                    message: waitMsg,
+                                                });
+
+                                                
+                                                try {
+                                                    await chrome.scripting.executeScript({
+                                                        target: { tabId: useTabId },
+                                                        files: ["content.js"],
+                                                    });
+                                                } catch (e) {
+                                                    
+                                                }
+
+                                                
+                                                const downloadLinkRes = await chrome.scripting.executeScript({
+                                                    target: { tabId: useTabId },
+                                                    func: () => {
+                                                        
+                                                        if (window.__binus_waitForDownloadLink) {
+                                                            return window.__binus_waitForDownloadLink();
+                                                        }
+                                                        
+                                                        
+                                                        return new Promise((resolve) => {
+                                                            const start = Date.now();
+                                                            const maxWait = 3000; 
+                                                            
+                                                            function check() {
+                                                                try {
+                                                                    
+                                                                    let container = document.querySelector('.link-div-error');
+                                                                    if (!container) {
+                                                                        
+                                                                        container = document.querySelector('.c-page-region');
+                                                                    }
+                                                                    
+                                                                    if (container) {
+                                                                        let link = container.querySelector('a[href*=".pptx"]');
+                                                                        if (!link) link = container.querySelector('a[href*=".ppt"]');
+                                                                        if (!link) link = container.querySelector('a[href*="blob.core.windows.net"]');
+                                                                        if (!link) link = container.querySelector('a[target="blank"]');
+                                                                        if (!link) link = container.querySelector('a[href]');
+                                                                        
+                                                                        if (link && link.href) {
+                                                                            return resolve({
+                                                                                url: link.href,
+                                                                                text: link.textContent.trim()
+                                                                            });
+                                                                        }
+                                                                    }
+                                                                    
+                                                                    if (Date.now() - start > maxWait) {
+                                                                        return resolve(null);
+                                                                    }
+                                                                    
+                                                                    setTimeout(check, 100); 
+                                                                } catch (e) {
+                                                                    if (Date.now() - start > maxWait) {
+                                                                        return resolve(null);
+                                                                    }
+                                                                    setTimeout(check, 100);
+                                                                }
+                                                            }
+                                                            
+                                                            check();
+                                                        });
+                                                    },
+                                                });
+                                                
+                                                const linkData = downloadLinkRes && downloadLinkRes[0] && downloadLinkRes[0].result;
+                                                const downloadUrl = linkData ? linkData.url : null;
+                                                
+                                                if (!linkData || !linkData.url) {
+                                                    
+                                                    const debugRes = await chrome.scripting.executeScript({
+                                                        target: { tabId: useTabId },
+                                                        func: () => {
+                                                            
+                                                            let container = document.querySelector('.link-div-error');
+                                                            let containerType = 'link-div-error';
+                                                            
+                                                            if (!container) {
+                                                                
+                                                                container = document.querySelector('.c-page-region');
+                                                                containerType = 'c-page-region';
+                                                            }
+                                                            
+                                                            if (!container) {
+                                                                return { error: 'No .link-div-error or .c-page-region found' };
+                                                            }
+                                                            
+                                                            const allLinks = container.querySelectorAll('a');
+                                                            const linkInfo = Array.from(allLinks).map(l => ({
+                                                                href: l.href,
+                                                                text: l.textContent.trim(),
+                                                                target: l.target,
+                                                                hasHref: !!l.href
+                                                            }));
+                                                            
+                                                            return {
+                                                                containerType: containerType,
+                                                                html: container.innerHTML.substring(0, 500),
+                                                                linkCount: allLinks.length,
+                                                                links: linkInfo
+                                                            };
+                                                        },
+                                                    });
+                                                    
+                                                    const debugInfo = debugRes && debugRes[0] && debugRes[0].result;
+                                                    if (debugInfo) {
+                                                        const debugMsg = `Debug: Container=${debugInfo.containerType || 'unknown'}, Links=${debugInfo.linkCount}, Error=${debugInfo.error || 'none'}`;
+                                                        addDownloadLog(debugMsg);
+                                                        safeBroadcast({
+                                                            action: "downloadProgress",
+                                                            message: debugMsg,
+                                                        });
+                                                        
+                                                        if (debugInfo.links && debugInfo.links.length > 0) {
+                                                            const firstLink = debugInfo.links[0];
+                                                            addDownloadLog(`First link: ${firstLink.text} -> ${firstLink.href}`);
+                                                        }
+                                                    }
+                                                }
+                                                
+                                                if (linkData && linkData.url) {
+                                                    const foundLinkMsg = `✓ Link ditemukan: ${linkData.text || 'download link'}`;
+                                                    addDownloadLog(foundLinkMsg);
+                                                    safeBroadcast({
+                                                        action: "downloadProgress",
+                                                        message: foundLinkMsg,
+                                                    });
+                                                }
+
+                                                if (downloadUrl) {
+                                                    const safe = (s) =>
+                                                        (s || "")
+                                                            .replace(/[\\/:*?"<>|]/g, "-")
+                                                            .replace(/\s+/g, " ")
+                                                            .trim();
+                                                    const semesterFolder = `semester-${safe(data.semester)}`;
+                                                    const typeFolder = safe(tabType || "unknown");
+                                                    const courseFolder = safe(
+                                                        course.name || course.id || "course"
+                                                    );
+
+                                                    let resourceName = safe(pptRes.title.replace('[PPT]', '').trim());
+                                                    let extension = downloadUrl.toLowerCase().includes('.pptx') ? '.pptx' : '.ppt';
+                                                    
+                                                    if (resourceName.toLowerCase().endsWith('.pptx') || resourceName.toLowerCase().endsWith('.ppt')) {
+                                                        resourceName = resourceName.substring(0, resourceName.lastIndexOf('.'));
+                                                    }
+                                                    const cleanFilename = `${resourceName}${extension}`;
+                                                    const fullPath = `BimayExtract/${semesterFolder}/${typeFolder}/${courseFolder}/${cleanFilename}`;
+
+                                                    const downloadingMsg = `Downloading: ${cleanFilename}`;
+                                                    addDownloadLog(downloadingMsg);
+                                                    safeBroadcast({
+                                                        action: "downloadProgress",
+                                                        message: downloadingMsg,
+                                                    });
+
+                                                    try {
+                                                        const downloadResult = await downloadWithWait(
+                                                            downloadUrl,
+                                                            fullPath,
+                                                            60000
+                                                        );
+                                                        if (downloadResult && downloadResult.filename) {
+                                                            if (!session.content) {
+                                                                session.content = [];
+                                                            }
+                                                            session.content.push({
+                                                                filename: cleanFilename,
+                                                            });
+
+                                                            const successMsg = `✅ Downloaded [PPT] resource: ${fullPath}`;
+                                                            addDownloadLog(successMsg);
+                                                            updateDownloadState({
+                                                                totalDownloaded: globalThis.__bimay_downloadState.totalDownloaded + 1
+                                                            });
+                                                            safeBroadcast({
+                                                                action: "downloaded",
+                                                                message: successMsg,
+                                                            });
+                                                        }
+                                                    } catch (downloadError) {
+                                                        const errorMsg = `Gagal download [PPT] resource: ${downloadError.message}`;
+                                                        addDownloadLog(errorMsg);
+                                                        safeBroadcast({
+                                                            action: "downloadError",
+                                                            message: errorMsg,
+                                                        });
+                                                    }
+                                                    await chrome.tabs.update(useTabId, { url: session.url });
+                                                    await new Promise((resolve) => setTimeout(resolve, 1500));
+                                                } else {
+                                                    const noLinkMsg = `⚠️ Tidak ditemukan link download untuk ${pptRes.title}`;
+                                                    addDownloadLog(noLinkMsg);
+                                                    safeBroadcast({
+                                                        action: "downloadProgress",
+                                                        message: noLinkMsg,
+                                                    });
+                                                    await chrome.tabs.update(useTabId, { url: session.url });
+                                                    await new Promise((resolve) => setTimeout(resolve, 1500));
+                                                }
+                                            } catch (resourceError) {
+                                                const errorMsg = `Error processing [PPT] resource ${pptRes.title}: ${resourceError.message}`;
+                                                addDownloadLog(errorMsg);
+                                                safeBroadcast({
+                                                    action: "downloadError",
+                                                    message: errorMsg,
+                                                });
+                                                
+                                                
+                                                try {
+                                                    await chrome.tabs.update(useTabId, { url: session.url });
+                                                    await new Promise((resolve) => setTimeout(resolve, 1500));
+                                                } catch (navError) {
+                                                    
+                                                }
+                                            }
+                                        }
+                                    } else {
+                                        const noResourceMsg = `Tidak ditemukan resource [PPT] di sesi ini`;
+                                        addDownloadLog(noResourceMsg);
+                                        safeBroadcast({
+                                            action: "downloadProgress",
+                                            message: noResourceMsg,
+                                        });
+                                    }
+                                }
                             } catch (e) {
                                 safeBroadcast({
                                     action: "updateProgress",
