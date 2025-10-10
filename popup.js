@@ -307,7 +307,7 @@ document.addEventListener('DOMContentLoaded', function() {
         const url = URL.createObjectURL(blob);
         
         const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-        const filename = `binusmaya-data-semester-${selectedSemester}-${timestamp}.json`;
+        const filename = `semester-${selectedSemester}.json`;
         
         chrome.downloads.download({
             url: url,
